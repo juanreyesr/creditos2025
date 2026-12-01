@@ -275,6 +275,25 @@ async function guardarRespaldo(id: string, d: Datos, fuente = "cpg_directorio") 
   }
 }
 
+// Si el CPG confirma en vivo que el colegiado está ACTIVO, corrige sus certificados
+// que quedaron guardados con otro estatus (p. ej. emitidos antes de que pagara).
+// Solo se sube a ACTIVO: un certificado emitido estando activo no se degrada.
+async function sincronizarCertificados(id: string, estatus: string) {
+  if (estatus !== "ACTIVO") return;
+  try {
+    const sb = clienteDb();
+    if (!sb) return;
+    const { error } = await sb
+      .from("cpg_certificates")
+      .update({ status: "ACTIVO" })
+      .eq("collegiate_number", id)
+      .neq("status", "ACTIVO");
+    if (error) console.error(JSON.stringify({ evento: "certificados_no_sincronizados", error: error.message }));
+  } catch (e) {
+    console.error(JSON.stringify({ evento: "certificados_no_sincronizados", error: (e as Error).message }));
+  }
+}
+
 async function leerRespaldo(id: string) {
   try {
     const sb = clienteDb();
@@ -344,6 +363,7 @@ Deno.serve(async (req: Request) => {
         }
       }
       await guardarRespaldo(numero, datos, fuente);
+      await sincronizarCertificados(numero, datos.estatus);
       return json({ numero, ...datos, fuente: "cpg_en_vivo", origen: fuente, desactualizado: false });
     }
 
