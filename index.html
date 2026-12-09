@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="color-scheme" content="light" />
   <title>Registro de Créditos Académicos — CPG</title>
   <style>.modal{display:none}</style>
   <link rel="stylesheet" href="./styles.css?v=8" />
@@ -11,7 +11,7 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcodejs/qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" defer></script>
@@ -20,6 +20,7 @@
     window.SB_URL = window.SB_URL || "https://ilyospunwucdojrnfgti.supabase.co";
     window.SB_KEY = window.SB_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlseW9zcHVud3VjZG9qcm5mZ3RpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTg4Mjk5NzYsImV4cCI6MjA3NDQwNTk3Nn0.gernmW9y1zuvjPCOFo2ie2_2xFIIRKeZWybft7eeoD4";
   </script>
+  <script src="./certificados-anuales.js" defer></script>
   <script src="./script.js?v=32" defer></script>
 </head>
 <body>
@@ -27,10 +28,17 @@
 
   <header class="topbar">
     <div class="brand">
-      <img src="./assets/Logo-cpg.png" alt="Colegio de Psicólogos de Guatemala" class="logo-img" />
+      <img src="./assets/cpg-identidad-oficial.png" alt="Colegio de Psicólogos de Guatemala" class="logo-img" width="561" height="207" />
       <h1>Registro de Créditos Académicos</h1>
     </div>
-    <nav class="top-actions" id="mainNav" style="display:none">
+    <nav class="top-actions" id="mainNav" style="display:none" aria-label="Navegación principal">
+      <div class="member-nav" id="memberNav" aria-label="Área de colegiado">
+        <button class="btn nav-btn member-nav-btn active" data-target="memberHome" type="button">Inicio</button>
+        <button class="btn nav-btn member-nav-btn" data-target="histSection" type="button">Mis créditos</button>
+        <button class="btn nav-btn member-nav-btn" data-target="formSection" type="button">Nueva solicitud</button>
+        <button class="btn nav-btn member-nav-btn" data-target="requestsSection" type="button">Mis solicitudes</button>
+        <button class="btn nav-btn member-nav-btn" data-target="certificatesSection" type="button">Mis constancias</button>
+      </div>
       <button class="btn nav-btn" id="guiaBtn" type="button">
         <span class="nav-icon">📖</span> Guía de uso
       </button>
@@ -131,10 +139,17 @@
       </div>
     </div>
 
+    <section class="member-home card" id="memberHome" style="display:none">
+      <div class="member-welcome"><div><p class="eyebrow">COLEGIO DE PSICÓLOGOS DE GUATEMALA · CAEDUC</p><h2>Hola, <span id="dashboardName">colegiado</span></h2><p class="muted">Consulta tu avance académico y gestiona tus solicitudes.</p></div><label class="year-picker">Año académico<select id="dashboardYear" aria-label="Seleccionar año académico"></select></label></div>
+      <div class="dashboard-metrics"><article class="metric-card"><span>Créditos reconocidos</span><strong id="dashboardCredits">—</strong><small id="dashboardHours">— horas acreditadas</small></article><article class="metric-card"><span>Actividades aprobadas</span><strong id="dashboardActivities">—</strong><small>En el año seleccionado</small></article><article class="metric-card"><span>Pendientes de validación</span><strong id="dashboardPending">—</strong><small>Solicitudes en revisión</small></article><article class="metric-card"><span>Constancias disponibles</span><strong id="dashboardCertificates">—</strong><small>Emitidas anteriormente</small></article></div>
+      <div class="dashboard-shortcuts"><button class="btn primary" data-target="formSection" type="button">＋ Registrar actividad</button><button class="btn" data-target="histSection" type="button">Ver historial académico</button><button class="btn" data-target="certificatesSection" type="button">Generar constancia</button></div>
+    </section>
+
     <!-- Sección: formulario -->
     <section class="card" id="formSection" style="display:none" aria-labelledby="formTitle">
       <h2 id="formTitle">Nueva actividad científico-académica</h2>
-      <p class="help">Regla: <strong>1 crédito = 16 horas</strong> (Art. 16 del reglamento).</p>
+      <p class="help">Los créditos se calculan con el parámetro de acreditación vigente.</p>
+      <ol class="wizard-steps" id="activityWizardSteps" aria-label="Etapas de solicitud"><li class="active" data-step-indicator="1"><span>1</span> Actividad</li><li data-step-indicator="2"><span>2</span> Información académica</li><li data-step-indicator="3"><span>3</span> Respaldo</li><li data-step-indicator="4"><span>4</span> Revisión</li></ol>
 
       <!-- Banner de identidad bloqueada -->
       <div class="profile-banner" id="profileBannerForm">
@@ -151,10 +166,10 @@
 
       <form id="registroForm" novalidate>
         <div class="grid" style="margin-bottom:16px">
-          <label>Nombre completo*
+          <label data-wizard-stage="1">Nombre completo*
             <input type="text" name="nombre" id="nombre" required maxlength="120" autocomplete="name" />
           </label>
-          <label>Celular (GT)*
+          <label data-wizard-stage="1">Celular (GT)*
             <input type="tel" name="telefono" id="telefono" required placeholder="+502 55555555" inputmode="numeric" pattern="(?:\+?502)?\s?\d{8}" autocomplete="tel-national" />
           </label>
         </div>
@@ -162,13 +177,13 @@
         <fieldset class="form-fieldset" id="actividadFieldset" style="opacity:1">
           <legend>Datos de la actividad</legend>
           <div class="grid">
-            <label>Nombre de la actividad*
+            <label data-wizard-stage="1">Nombre de la actividad*
               <input type="text" name="actividad" id="actividad" required maxlength="140" />
             </label>
-            <label>Institución / Organizador*
+            <label data-wizard-stage="2">Institución / Organizador*
               <input type="text" name="institucion" id="institucion" required maxlength="140" />
             </label>
-            <label>Tipo de actividad*
+            <label data-wizard-stage="1">Tipo de actividad*
               <select name="tipo" id="tipo" required>
                 <option value="">— Seleccione —</option>
                 <option>Teórica</option>
@@ -176,23 +191,23 @@
                 <option>Voluntariado profesional</option>
               </select>
             </label>
-            <label>Fecha de la actividad*
+            <label data-wizard-stage="2">Fecha de la actividad*
               <input type="date" name="fecha" id="fecha" required />
             </label>
-            <label>Horas registradas* (admite decimales)
-              <input type="number" step="0.5" min="0.5" max="600" name="horas" id="horas" required />
+            <label data-wizard-stage="2">Horas registradas* (admite decimales)
+              <input type="number" step="0.5" min="0.5" max="500" name="horas" id="horas" required />
             </label>
-            <label>Créditos calculados
+            <label data-wizard-stage="2">Créditos calculados
               <input type="text" id="creditos" readonly />
             </label>
           </div>
         </fieldset>
 
-        <label>Observaciones (máx. 250 caracteres)
+        <label data-wizard-stage="2">Observaciones (máx. 250 caracteres)
           <textarea id="observaciones" maxlength="250" rows="3" placeholder="Opcional"></textarea>
         </label>
 
-        <div class="uploader" id="uploader" tabindex="0" aria-label="Zona de carga de comprobante (obligatorio)" aria-required="true">
+        <div class="uploader" id="uploader" data-wizard-stage="3" tabindex="0" aria-label="Zona de carga de comprobante (obligatorio)" aria-required="true">
           <input type="file" id="archivo" accept="application/pdf,image/png,image/jpg,image/jpeg" hidden />
           <div class="uploader-inner">
             <p><strong>Arrastre y suelte</strong> su comprobante <strong>(obligatorio)</strong> — formatos: PDF, JPG, PNG, JPEG — o <button type="button" class="linklike" id="browseBtn">examinar</button></p>
@@ -201,8 +216,12 @@
           </div>
         </div>
 
-        <div class="actions">
-          <button type="submit" class="btn primary">Registrar y generar constancia</button>
+        <div id="activityReviewSummary" class="activity-review-summary" hidden aria-live="polite"></div>
+
+        <div class="actions wizard-actions">
+          <button type="button" class="btn wizard-prev" hidden>Anterior</button>
+          <button type="button" class="btn primary wizard-next">Continuar</button>
+          <button type="submit" class="btn primary">Enviar a revisión</button>
           <button type="reset" class="btn">Limpiar</button>
         </div>
       </form>
@@ -210,7 +229,7 @@
 
     <!-- Sección: historial -->
     <section class="card" id="histSection" style="display:none" aria-labelledby="histTitle">
-      <h2 id="histTitle">Mis registros (sesión actual)</h2>
+      <div class="section-heading"><div><p class="eyebrow">HISTORIAL PERMANENTE</p><h2 id="histTitle">Mis créditos académicos</h2><p class="muted">Los periodos se asignan por la fecha de realización de cada actividad.</p></div><label class="year-picker">Año académico<select id="historyYear"><option value="all">Todos los años</option></select></label></div>
       <div class="actions" style="align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 14px">
         <span class="muted" id="totalCreditosLabel">Total créditos acumulados: —</span>
         <button class="btn" id="downloadConsolidadoBtn" type="button" disabled>Descargar registro unificado</button>
@@ -232,6 +251,10 @@
         </table>
       </div>
     </section>
+
+    <section class="card" id="requestsSection" style="display:none" aria-labelledby="requestsTitle"><p class="eyebrow">SEGUIMIENTO</p><h2 id="requestsTitle">Mis solicitudes</h2><p class="muted">Revisa el estado de tus actividades enviadas para validación.</p><div class="table-wrap"><table class="table"><thead><tr><th>Actividad</th><th>Fecha académica</th><th>Solicitud</th><th>Estado</th><th>Detalle</th></tr></thead><tbody id="requestsBody"></tbody></table></div><p class="empty-state" id="requestsEmpty">Aún no tienes solicitudes pendientes.</p></section>
+
+    <section class="card" id="certificatesSection" style="display:none" aria-labelledby="certificatesTitle"><p class="eyebrow">DOCUMENTOS OFICIALES</p><h2 id="certificatesTitle">Mis constancias anuales</h2><p class="muted">Selecciona un periodo con créditos reconocidos. Cada constancia tiene vigencia de tres meses desde su emisión.</p><div class="certificate-actions"><label>Año académico<select id="certificateYear"></select></label><button class="btn primary" id="issueCertificateBtn" type="button">Generar constancia</button><span class="muted" id="certificateStatus" role="status"></span></div><div class="table-wrap"><table class="table"><thead><tr><th>Número</th><th>Año</th><th>Emitida</th><th>Vence</th><th>Estado</th><th>Documento</th></tr></thead><tbody id="certificatesBody"></tbody></table></div></section>
 
     <!-- SECCIÓN: Certificados Aula Virtual -->
     <section class="card" id="aulavirtualSection" style="display:none" aria-labelledby="avTitle">
@@ -341,6 +364,7 @@
 
       <!-- ── TAB: REGISTROS ── -->
       <div class="admin-tab-panel" id="adminTab-registros" style="display:none">
+        <div class="card" style="margin-bottom:16px"><div class="section-heading"><div><h3>Solicitudes de exclusión</h3><p class="muted">Las solicitudes aprobadas no borran el certificado original del Aula Virtual.</p></div><button class="btn" id="refreshExclusionsBtn" type="button">Actualizar</button></div><div class="table-wrap"><table class="table"><thead><tr><th>Colegiado</th><th>Actividad</th><th>Fecha</th><th>Motivo</th><th>Solicitada</th><th>Estado</th><th>Resolución</th><th>Acciones</th></tr></thead><tbody id="exclusionsBody"></tbody></table></div><p class="empty-state" id="exclusionsEmpty">No hay solicitudes de exclusión pendientes.</p></div>
         <div class="card">
           <div class="admin-actions" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">
             <input type="text" id="adminSearch" placeholder="Buscar correlativo (CPG-AAAAmm-####)" style="flex:1;min-width:240px" />
@@ -372,6 +396,7 @@
             <span class="muted" id="exportStatus">—</span>
           </div>
           <p class="muted" id="adminCountInfo" style="margin:0 0 8px;font-size:13px">—</p>
+          <div class="admin-pagination" id="adminPagination"><button class="btn" id="adminPrevPage" type="button">← Anterior</button><span id="adminPageLabel" class="muted">Página 1</span><button class="btn" id="adminNextPage" type="button">Siguiente →</button></div>
           <div class="table-wrap">
             <table class="table" id="adminTable">
               <thead>
@@ -420,6 +445,32 @@
 
       <!-- ── TAB: CONFIGURACIÓN ── -->
       <div class="admin-tab-panel" id="adminTab-configuracion" style="display:none">
+
+        <div class="card" style="margin-bottom:16px"><h3 style="margin:0 0 6px">Parámetros de acreditación</h3><p class="muted">Configura las horas académicas requeridas por crédito. El cambio se aplica a nuevas solicitudes.</p><div class="actions" style="align-items:flex-end"><label>Horas por crédito<input id="cfgHoursPerCredit" type="number" min="0.5" max="1000" step="0.5" /></label><button class="btn primary" id="cfgSaveAccreditationBtn" type="button">Guardar parámetro</button><span class="muted" id="cfgAccreditationState" role="status"></span></div></div>
+        <section class="card" aria-labelledby="identityHeading">
+          <h3 id="identityHeading">Validación institucional de identidad</h3>
+          <p>Superadministración vincula cuentas confirmadas con una referencia a la evidencia de CAEDUC.</p>
+          <form id="identityAttestation" class="grid">
+            <label>Correo confirmado<input name="email" type="email" required /></label>
+            <label>Número de colegiado<input name="numero" inputmode="numeric" pattern="[0-9]{1,20}" required /></label>
+            <label>Nombre institucional<input name="nombre" minlength="3" maxlength="120" required /></label>
+            <label>Estado de colegiación<select name="activo" required><option value="">Seleccione</option><option value="true">Activo</option><option value="false">Inactivo</option></select></label>
+            <label>Referencia de evidencia<input name="evidencia" minlength="8" maxlength="500" required /></label>
+            <button type="submit" class="btn primary">Validar vínculo</button>
+            <p role="status"></p>
+          </form>
+        </section>
+        <section class="card" aria-labelledby="aulaAttestationHeading">
+          <h3 id="aulaAttestationHeading">Validación de evidencia del Aula</h3>
+          <form id="aulaAttestation" class="grid">
+            <label>Código del certificado<input name="code" maxlength="200" required /></label>
+            <label>Fecha de finalización verificada<input name="date" type="date" required /></label>
+            <label>Horas verificadas<input name="hours" type="number" min="0.5" max="500" step="any" required /></label>
+            <label>Referencia de evidencia<input name="evidence" minlength="8" maxlength="500" required /></label>
+            <button type="submit" class="btn primary">Acreditar actividad</button>
+            <p role="status"></p>
+          </form>
+        </section>
 
         <!-- Video Guía -->
         <div class="card" style="margin-bottom:16px">

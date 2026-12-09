@@ -1,190 +1,72 @@
-// supabase/functions/admin-users/index.ts
-// Edge Function para gestión de usuarios (solo superadmin)
-// Acciones: resend (reenviar verificación), activate (activar manualmente)
-
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
-const corsHeaders = {
+const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+function response(status: number, body: { error?: string; message?: string }) {
+  return Response.json(body, { status, headers: cors });
+}
+
 serve(async (req: Request) => {
-  // Preflight CORS
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return response(405, { error: "Método no permitido" });
+
+  const authorization = req.headers.get("Authorization");
+  if (!authorization) return response(401, { error: "Usuario no autenticado" });
 
   try {
-    // 1) Verificar que el request viene con un JWT válido (usuario autenticado)
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return new Response(
-        JSON.stringify({ error: "No se proporcionó token de autenticación" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const url = Deno.env.get("SUPABASE_URL")!;
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } } });
+    const { data: { user }, error: authError } = await caller.auth.getUser();
+    if (authError || !user) return response(401, { error: "Usuario no autenticado" });
+
+    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data: profile, error: profileError } = await admin.from("perfiles")
+      .select("is_admin").eq("user_id", user.id).maybeSingle();
+    if (profileError || !profile?.is_admin) {
+      return response(403, { error: "Se requieren permisos de superadministración" });
     }
 
-    // Cliente con la clave anon para verificar al usuario que llama
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
-    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-
-    // Obtener usuario autenticado
-    const {
-      data: { user },
-      error: userError,
-    } = await supabaseUser.auth.getUser();
-
-    if (userError || !user) {
-      return new Response(
-        JSON.stringify({ error: "Usuario no autenticado" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const body = await req.json().catch(() => null);
+    const action = body?.action;
+    const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return response(400, { error: "Se requiere un correo válido" });
     }
 
-    // 2) Verificar que el usuario es superadmin (tabla perfiles)
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
-
-    const { data: perfil, error: perfilError } = await supabaseAdmin
-      .from("perfiles")
-      .select("is_admin")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    if (perfilError || !perfil?.is_admin) {
-      return new Response(
-        JSON.stringify({ error: "No tienes permisos de superadmin" }),
-        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // 3) Leer body del request
-    const { action, email } = await req.json();
-
-    if (!email || typeof email !== "string") {
-      return new Response(
-        JSON.stringify({ error: "Se requiere un correo válido" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-
-    // 4) Ejecutar acción solicitada
     if (action === "resend") {
-      // Reenviar correo de verificación usando el Admin API
-      // Primero buscar el usuario por email
-      const { data: userList, error: listErr } =
-        await supabaseAdmin.auth.admin.listUsers();
-
-      if (listErr) {
-        return new Response(
-          JSON.stringify({ error: "Error listando usuarios: " + listErr.message }),
-          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const targetUser = userList.users.find(
-        (u: any) => u.email?.toLowerCase() === cleanEmail
-      );
-
-      if (!targetUser) {
-        return new Response(
-          JSON.stringify({ error: `No se encontró usuario con correo: ${cleanEmail}` }),
-          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      // Generar un nuevo enlace de verificación vía invite
-      // (esto reenvía el correo de confirmación)
-      const { error: inviteErr } =
-        await supabaseAdmin.auth.admin.inviteUserByEmail(cleanEmail);
-
-      if (inviteErr) {
-        // Si ya está confirmado, informar
-        if (inviteErr.message?.includes("already confirmed")) {
-          return new Response(
-            JSON.stringify({
-              message: `El usuario ${cleanEmail} ya está verificado. No necesita reenvío.`,
-            }),
-            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
-        return new Response(
-          JSON.stringify({ error: "Error al reenviar: " + inviteErr.message }),
-          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      return new Response(
-        JSON.stringify({
-          message: `Correo de verificación reenviado a ${cleanEmail}`,
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-
-    } else if (action === "activate") {
-      // Activar manualmente: buscar usuario y confirmar su email
-      const { data: userList, error: listErr } =
-        await supabaseAdmin.auth.admin.listUsers();
-
-      if (listErr) {
-        return new Response(
-          JSON.stringify({ error: "Error listando usuarios: " + listErr.message }),
-          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const targetUser = userList.users.find(
-        (u: any) => u.email?.toLowerCase() === cleanEmail
-      );
-
-      if (!targetUser) {
-        return new Response(
-          JSON.stringify({ error: `No se encontró usuario con correo: ${cleanEmail}` }),
-          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      // Actualizar: confirmar email y marcar como verificado
-      const { error: updateErr } =
-        await supabaseAdmin.auth.admin.updateUserById(targetUser.id, {
-          email_confirm: true,
-        });
-
-      if (updateErr) {
-        return new Response(
-          JSON.stringify({ error: "Error al activar: " + updateErr.message }),
-          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      return new Response(
-        JSON.stringify({
-          message: `Usuario ${cleanEmail} activado manualmente (email confirmado)`,
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-
-    } else {
-      return new Response(
-        JSON.stringify({ error: `Acción no reconocida: ${action}` }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      const auth = createClient(url, anonKey);
+      const redirectTo = Deno.env.get("CREDITOS_AUTH_REDIRECT_URL");
+      const { error } = await auth.auth.resend({
+        type: "signup", email,
+        ...(redirectTo ? { options: { emailRedirectTo: redirectTo } } : {}),
+      });
+      if (error?.status === 429) return response(429, { error: "Espera antes de solicitar otro correo" });
+      if (error) return response(400, { error: "No se pudo reenviar la confirmación" });
+      return response(200, { message: "Se solicitó el reenvío para la cuenta pendiente de confirmar." });
     }
-  } catch (err) {
-    console.error("Edge Function error:", err);
-    return new Response(
-      JSON.stringify({ error: err.message || "Error interno del servidor" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+
+    if (action !== "activate") return response(400, { error: "Acción no reconocida" });
+    const perPage = 200;
+    for (let page = 1; ; page += 1) {
+      const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
+      if (error) return response(502, { error: "No se pudieron consultar las cuentas" });
+      const target = data.users.find((candidate) => candidate.email?.toLowerCase() === email);
+      if (target) {
+        if (target.email_confirmed_at) return response(200, { message: "La cuenta ya estaba confirmada." });
+        const { error: updateError } = await admin.auth.admin.updateUserById(target.id, { email_confirm: true });
+        if (updateError) return response(502, { error: "No se pudo confirmar la cuenta" });
+        return response(200, { message: "Correo electrónico confirmado." });
+      }
+      if (!data.nextPage || data.users.length < perPage) break;
+    }
+    return response(404, { error: "No se encontró una cuenta con ese correo" });
+  } catch {
+    return response(500, { error: "Ocurrió un error interno al gestionar la cuenta" });
   }
 });

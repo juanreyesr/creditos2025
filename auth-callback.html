@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Autenticación — CPG</title>
+  <meta name="referrer" content="no-referrer" />
   <link rel="stylesheet" href="./styles.css?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script>
@@ -14,51 +15,87 @@
 <body style="max-width:520px;margin:40px auto;padding:16px">
   <h1>Autenticación</h1>
   <div id="view-verify">
-    <p>Procesando enlace…</p>
+    <p id="callback-state" role="status">Procesando enlace…</p>
+    <a href="./index.html">Volver a Créditos Académicos</a>
   </div>
 
-  <div id="view-reset" style="display:none">
+  <form id="view-reset" hidden>
     <h2>Restablecer contraseña</h2>
-    <p>Ingresa tu nueva contraseña:</p>
-    <input type="password" id="newPass" placeholder="Nueva contraseña" />
+    <label for="newPass">Nueva contraseña</label>
+    <input type="password" id="newPass" autocomplete="new-password" minlength="8" required />
     <div style="margin-top:8px">
-      <button id="doUpdate" class="btn primary" type="button">Actualizar contraseña</button>
-      <span class="muted" id="state">—</span>
+      <button id="doUpdate" class="btn primary" type="submit">Actualizar contraseña</button>
+      <span class="muted" id="state" role="status"></span>
     </div>
-  </div>
+  </form>
 
   <script>
-    (async ()=>{
-      const sb = window.supabase.createClient(window.SB_URL, window.SB_KEY);
+    (async () => {
+      const status = document.getElementById('callback-state');
+      const query = new URLSearchParams(location.search);
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      const code = query.get('code');
+      const tokenHash = query.get('token_hash');
+      const accessToken = fragment.get('access_token');
+      const refreshToken = fragment.get('refresh_token');
+      const type = fragment.get('type') || query.get('type');
+      const failure = query.has('error') || fragment.has('error');
+      history.replaceState(null, '', location.pathname);
 
-      // OAuth PKCE: code viene como query param ?code=...
-      const queryParams = new URLSearchParams(location.search);
-      const code = queryParams.get('code');
-      if (code) {
-        try { await sb.auth.exchangeCodeForSession(code); } catch (e) { console.error('OAuth exchange error:', e); }
-        location.href = './index.html';
-        return;
-      }
+      const invalidMessage = 'Este enlace no es válido o ya venció. Solicita un enlace nuevo desde la página de inicio.';
+      try {
+        if (failure || !(code || tokenHash || (accessToken && refreshToken))) {
+          status.textContent = invalidMessage;
+          return;
+        }
+        const sb = window.supabase.createClient(window.SB_URL, window.SB_KEY, {
+          auth: { detectSessionInUrl: false, ...(code ? { flowType: 'pkce' } : {}) },
+        });
+        let result;
+        if (code) {
+          result = await sb.auth.exchangeCodeForSession(code);
+        } else if (tokenHash && ['signup', 'email', 'recovery', 'invite', 'magiclink', 'email_change'].includes(type)) {
+          result = await sb.auth.verifyOtp({ token_hash: tokenHash, type });
+        } else if (accessToken && refreshToken) {
+          result = await sb.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+        }
+        if (result?.error || !result?.data?.session) {
+          status.textContent = invalidMessage;
+          return;
+        }
+        if (type !== 'recovery' && result.data.redirectType !== 'recovery') {
+          location.replace('./index.html');
+          return;
+        }
 
-      // Email links: Supabase usa hash params (#type=recovery | signup)
-      const hash = location.hash || '';
-      const params = new URLSearchParams(hash.replace(/^#/, ''));
-      const type = params.get('type');
-
-      if (type === 'recovery') {
-        document.getElementById('view-verify').style.display='none';
-        document.getElementById('view-reset').style.display='block';
-
-        document.getElementById('doUpdate').onclick = async ()=>{
-          const np = document.getElementById('newPass').value || '';
-          document.getElementById('state').textContent = 'Actualizando…';
-          const { error } = await sb.auth.updateUser({ password: np });
-          if(error){ document.getElementById('state').textContent = 'Error: '+error.message; return; }
-          document.getElementById('state').textContent = 'Contraseña actualizada. Redirigiendo…';
-          setTimeout(()=> location.href = './index.html', 1200);
-        };
-      } else {
-        setTimeout(()=> location.href = './index.html', 1000);
+        const form = document.getElementById('view-reset');
+        const input = document.getElementById('newPass');
+        const button = document.getElementById('doUpdate');
+        const updateStatus = document.getElementById('state');
+        status.textContent = 'Elige una contraseña de al menos ocho caracteres.';
+        form.hidden = false;
+        input.focus();
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          button.disabled = true;
+          updateStatus.textContent = 'Actualizando…';
+          try {
+            const { error } = await sb.auth.updateUser({ password: input.value });
+            if (error) {
+              updateStatus.textContent = 'No se pudo actualizar la contraseña. Usa una contraseña nueva o solicita otro enlace.';
+              return;
+            }
+            input.value = '';
+            updateStatus.textContent = 'Contraseña actualizada. Redirigiendo…';
+            location.replace('./index.html');
+          } catch {
+            updateStatus.textContent = 'No se pudo conectar. Vuelve a intentarlo.';
+          } finally {
+            button.disabled = false;
+          }
+        });
+      } catch {
+        status.textContent = 'No se pudo procesar el enlace de autenticación. Solicita uno nuevo desde el inicio.';
       }
     })();
   </script>

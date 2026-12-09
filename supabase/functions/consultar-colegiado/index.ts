@@ -34,6 +34,7 @@ const WP_AJAX = "https://www.colegiodepsicologos.org.gt/wp-admin/admin-ajax.php"
 const WP_ORIGIN = "https://www.colegiodepsicologos.org.gt";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36";
+const LINK_PROOF_TTL_SECONDS = 10 * 60;
 
 // status_Colegiado_Id del CPG → estatus que entiende el sistema
 const ESTADOS_ACTIVOS = new Set(["ACTIVO", "EXENTO"]);
@@ -78,6 +79,105 @@ function normalizarEstado(d: any): string {
   }
 }
 
+function base64url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64url(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function hmacKey(): Promise<CryptoKey | null> {
+  const secret = Deno.env.get("CPG_LINK_PROOF_SECRET");
+  if (!secret || secret.length < 32) return null;
+  return await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function emitirPruebaVinculo(numero: string, datos: Datos): Promise<string | null> {
+  const key = await hmacKey();
+  if (!key || !datos.nombre) return null;
+  const ahora = Math.floor(Date.now() / 1000);
+  const payload = base64url(new TextEncoder().encode(JSON.stringify({
+    numero,
+    nombre: datos.nombre,
+    estatus: datos.estatus,
+    issued_at: ahora,
+    expires_at: ahora + LINK_PROOF_TTL_SECONDS,
+    nonce: crypto.randomUUID(),
+  })));
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  return `${payload}.${base64url(signature)}`;
+}
+
+async function verificarPruebaVinculo(token: string): Promise<{ numero: string; nombre: string; estatus: string } | null> {
+  if (token.length > 4096) return null;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra) return null;
+  const key = await hmacKey();
+  if (!key) return null;
+  let signatureBytes: Uint8Array;
+  let claims: any;
+  try {
+    signatureBytes = fromBase64url(signature);
+    if (!await crypto.subtle.verify("HMAC", key, new Uint8Array(signatureBytes).buffer, new TextEncoder().encode(payload))) return null;
+    claims = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
+  } catch {
+    return null;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (!/^\d+$/.test(String(claims?.numero ?? "")) ||
+      typeof claims?.nombre !== "string" || !claims.nombre.trim() ||
+      !["ACTIVO", "INACTIVO"].includes(claims?.estatus) ||
+      !Number.isInteger(claims?.issued_at) || !Number.isInteger(claims?.expires_at) ||
+      claims.issued_at > now + 30 || claims.expires_at < now ||
+      claims.expires_at - claims.issued_at > LINK_PROOF_TTL_SECONDS ||
+      typeof claims?.nonce !== "string") return null;
+  return { numero: claims.numero, nombre: claims.nombre.trim(), estatus: claims.estatus };
+}
+
+async function vincularPerfil(req: Request, proof: unknown): Promise<Response> {
+  if (typeof proof !== "string") return json({ error: "Se requiere una verificación reciente del colegiado." }, 400);
+  const claims = await verificarPruebaVinculo(proof);
+  if (!claims) return json({ error: "La verificación expiró o no es válida. Verifica de nuevo el número de colegiado." }, 401);
+
+  const authorization = req.headers.get("Authorization") ?? "";
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return json({ error: "Inicia sesión para vincular tu perfil." }, 401);
+
+  const sb = clienteDb();
+  if (!sb) return json({ error: "El servicio de perfiles no está disponible." }, 503);
+  const { data: authData, error: authError } = await sb.auth.getUser(token);
+  const user = authData?.user;
+  if (authError || !user) return json({ error: "La sesión no es válida." }, 401);
+  if (!user.email_confirmed_at || !user.email) {
+    return json({ error: "Confirma tu correo electrónico antes de vincular el colegiado." }, 403);
+  }
+
+  // A legacy Aula profile is writable by its clients. CAEDUC attests ownership.
+  const { data: profile, error: profileError } = await sb.from("perfiles")
+    .select("identity_number,identity_verified_at,identity_source")
+    .eq("user_id", user.id).maybeSingle();
+  if (profileError) return json({ error: "No se pudo revisar el perfil de la cuenta." }, 503);
+  if (profile?.identity_verified_at && profile.identity_number === claims.numero &&
+      profile.identity_source === "caeduc_admin") {
+    return json({ ok: true, numero: claims.numero, nombre: claims.nombre, estatus: claims.estatus });
+  }
+  return json({
+    error: "CAEDUC debe validar el vínculo entre tu cuenta y el número de colegiado.",
+    vinculo_pendiente_revision: true,
+  }, 409);
+}
+
 async function consultarOrigen(id: string): Promise<Origen> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
@@ -102,6 +202,9 @@ async function consultarOrigen(id: string): Promise<Origen> {
     }
 
     const nombre = String(d?.nombre_Completo ?? "").replace(/\s+/g, " ").trim();
+    if (d?.codigo != null && String(d.codigo).trim() !== id) {
+      return { tipo: "origen_caido", motivo: "codigo_no_coincide" };
+    }
     if (!nombre && !d?.codigo) return { tipo: "no_encontrado", mensaje: "Colegiado no encontrado" };
 
     const estado_cpg = normalizarEstado(d);
@@ -321,7 +424,9 @@ Deno.serve(async (req: Request) => {
 
   try {
     const body = await req.json();
-    const { id, debug = false } = body;
+    const { id, debug = false, action } = body;
+
+    if (action === "link") return await vincularPerfil(req, body.proof);
 
     if (!id || !/^\d+$/.test(String(id).trim())) {
       return json({ error: "Número de colegiado inválido" }, 400);
@@ -364,7 +469,15 @@ Deno.serve(async (req: Request) => {
       }
       await guardarRespaldo(numero, datos, fuente);
       await sincronizarCertificados(numero, datos.estatus);
-      return json({ numero, ...datos, fuente: "cpg_en_vivo", origen: fuente, desactualizado: false });
+      const link_proof = await emitirPruebaVinculo(numero, datos);
+      return json({
+        numero,
+        ...datos,
+        fuente: "cpg_en_vivo",
+        origen: fuente,
+        desactualizado: false,
+        ...(link_proof ? { link_proof } : {}),
+      });
     }
 
     if (origen.tipo === "no_encontrado") return json({ error: origen.mensaje }, 404);

@@ -83,9 +83,11 @@ const LOGO_BELOW_GAP = 12;
 let __PDF_LOGO_DATAURL = null;
 let __HAS_DELETED_AT = true;
 let __USER_ROWS_CACHE = [];
+let __USER_REQUEST_ROWS_CACHE = [];
 let __CONSOLIDADO_PATH = null;
 let __ENTRY_ACCEPTED = false;
 let __APP_CONFIG = { video_guia_url: 'https://youtu.be/zitwRCdNgQc', reglamento_path: null };
+let __HOURS_PER_CREDIT = 16;
 let __USER_PROFILE = null; // { nombre, telefono, colegiado_numero, colegiado_activo, is_admin }
 let __SETUP_VERIFIED_DATA = null; // temporal durante el setup
 let __AUTH_MODAL_COLEGIADO_DATA = null; // temporal durante el flujo de login
@@ -117,7 +119,7 @@ function withinFiveYears(dateStr) {
   const past = new Date(); past.setFullYear(now.getFullYear()-5);
   return d >= past;
 }
-function calcCreditos(h) { const n = Number(h); if (!isFinite(n)||n<=0) return 0; return Math.round((n/16)*100)/100; }
+function calcCreditos(h) { const n = Number(h); if (!isFinite(n)||n<=0) return 0; return Math.round((n/__HOURS_PER_CREDIT)*100)/100; }
 function hashSimple(text) { let h = 0; for (let i = 0; i < text.length; i++) { h = (h<<5)-h + text.charCodeAt(i); h|=0; } return Math.abs(h).toString(36); }
 function sbErrMsg(err) { return err?.message || err?.hint || err?.code || 'Error desconocido'; }
 
@@ -254,7 +256,7 @@ async function loadUserProfile(userId) {
   if (!sb || !userId) return null;
   try {
     const { data } = await sb.from('perfiles')
-      .select('nombre, telefono, colegiado_numero, colegiado_activo, is_admin')
+      .select('nombre, telefono, colegiado_numero, colegiado_activo, is_admin, identity_verified_at, identity_number, identity_source')
       .eq('user_id', userId)
       .maybeSingle();
     __USER_PROFILE = data || null;
@@ -266,8 +268,8 @@ async function saveUserProfile(userId, profileData) {
   const sb = getSupabaseClient();
   if (!sb || !userId) return new Error('Sin cliente');
   try {
-    const { error } = await sb.from('perfiles')
-      .upsert({ user_id: userId, ...profileData }, { onConflict: 'user_id' });
+    const mutable = Object.fromEntries(Object.entries(profileData || {}).filter(([key]) => ['nombre','telefono'].includes(key)));
+    const { error } = await sb.rpc('creditos_update_profile', { p_payload: mutable });
     if (!error) __USER_PROFILE = { ...(__USER_PROFILE || {}), ...profileData };
     return error;
   } catch (e) { return e; }
@@ -323,9 +325,11 @@ function showProfileSetupUI() {
 }
 
 function showMainDashboardUI() {
-  if (formSection) formSection.style.display = '';
-  if (histSection) histSection.style.display = '';
-  if (aulavirtualSection) aulavirtualSection.style.display = '';
+  document.body.classList.add('member-dashboard');
+  if (formSection) formSection.style.display = 'none';
+  if (histSection) histSection.style.display = 'none';
+  if (aulavirtualSection) aulavirtualSection.style.display = 'none';
+  ['memberHome','requestsSection','certificatesSection'].forEach(id => { const el=document.getElementById(id); if(el) el.style.display = id==='memberHome' ? '' : 'none'; });
   if (loginRequiredSection) loginRequiredSection.style.display = 'none';
   if (adminSection) adminSection.style.display = 'none';
   const setup = document.getElementById('profileSetupSection');
@@ -333,6 +337,36 @@ function showMainDashboardUI() {
   const bar = document.getElementById('statsBar');
   if (bar) bar.style.display = '';
 }
+
+function showMemberSection(id) {
+  const targets=['memberHome','formSection','histSection','requestsSection','certificatesSection','aulavirtualSection'];
+  targets.forEach(key=>{const el=document.getElementById(key);if(el)el.style.display=key===id?'':'none';});
+  document.querySelectorAll('.member-nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.target===id));
+  if(id==='requestsSection') renderMemberRequests();
+  if(id==='certificatesSection') window.AnnualCertificates?.refresh?.();
+  if(id==='aulavirtualSection') loadAulaVirtualCerts();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-target]'); if(!b)return; const id=b.dataset.target; if(!document.getElementById(id))return; showMemberSection(id);});
+
+let __activityWizardStep=1;
+function paintActivityWizard() {
+  const formEl=document.getElementById('registroForm'); if(!formEl)return;
+  formEl.querySelectorAll('[data-wizard-stage]').forEach(el=>{el.hidden=Number(el.dataset.wizardStage)!==__activityWizardStep;});
+  const fs=document.getElementById('actividadFieldset'); if(fs)fs.hidden=__activityWizardStep===3||__activityWizardStep===4;
+  const summary=document.getElementById('activityReviewSummary');
+  if(summary){summary.hidden=__activityWizardStep!==4;if(__activityWizardStep===4){const fields=[['Actividad','actividad'],['Tipo','tipo'],['Institución','institucion'],['Fecha académica','fecha'],['Horas','horas'],['Créditos estimados','creditos']];summary.innerHTML='<h3>Revisa los datos de tu solicitud</h3><dl>'+fields.map(([label,id])=>`<div><dt>${label}</dt><dd>${sanitize(document.getElementById(id)?.value||'—')}</dd></div>`).join('')+'</dl><p class="muted">Al enviar, CAEDUC revisará la actividad y su comprobante antes de acreditarla.</p>';}}
+  document.querySelectorAll('[data-step-indicator]').forEach(el=>{const n=Number(el.dataset.stepIndicator);el.classList.toggle('active',n===__activityWizardStep);el.classList.toggle('done',n<__activityWizardStep);});
+  const prev=formEl.querySelector('.wizard-prev'),next=formEl.querySelector('.wizard-next'),submit=formEl.querySelector('[type="submit"]'); if(prev){prev.hidden=__activityWizardStep===1;}if(next)next.hidden=__activityWizardStep===4;if(submit)submit.hidden=__activityWizardStep!==4;
+}
+document.querySelector('#registroForm .wizard-next')?.addEventListener('click',()=>{
+  const step=__activityWizardStep, formEl=document.getElementById('registroForm');
+  const required=[...formEl.querySelectorAll(`[data-wizard-stage="${step}"] [required],label[data-wizard-stage="${step}"] input[required],label[data-wizard-stage="${step}"] select[required]`)];
+  for(const el of required){if(!el.checkValidity()){el.reportValidity();return;}}
+  if(step===3&&!fileRef){showToast('Adjunta el comprobante para continuar.','warn');return;}
+  __activityWizardStep=Math.min(4,step+1);paintActivityWizard();
+});
+document.querySelector('#registroForm .wizard-prev')?.addEventListener('click',()=>{__activityWizardStep=Math.max(1,__activityWizardStep-1);paintActivityWizard();});
+paintActivityWizard();
 
 async function precargarDatosDesdeUltimoRegistro(userId) {
   const sb = getSupabaseClient();
@@ -459,6 +493,8 @@ function hideNav() { if (mainNav) mainNav.style.display = 'none'; }
 function showAuthenticatedUI() { showMainDashboardUI(); }
 
 function showUnauthenticatedUI() {
+  document.body.classList.remove('member-dashboard');
+  ['memberHome','requestsSection','certificatesSection'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
   if (formSection) formSection.style.display = 'none';
   if (histSection) histSection.style.display = 'none';
   if (aulavirtualSection) aulavirtualSection.style.display = 'none';
@@ -524,35 +560,9 @@ async function applyUIState() {
 
   const profile = await loadUserProfile(currentUser.id);
 
-  // SSO desde Aula Virtual o pendingColData (Google OAuth redirect): si no hay perfil, auto-guardarlo
+  // El número que venga en el query string de otra app no es prueba de identidad.
   if (!profile?.colegiado_numero) {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const ssoColegiado = urlParams.get('sso_colegiado');
-      const ssoNombre = decodeURIComponent(urlParams.get('sso_nombre') || '');
-      if (ssoColegiado) {
-        // Salvaguarda: si ya existe OTRO usuario auth dueño del colegiado, NO reclamarlo
-        // para esta cuenta (típico cuando un admin navega entre apps llevando el sso_colegiado
-        // del usuario regular). Evita duplicar/dividir cuentas por colegiado.
-        const { data: ownerRow } = await sb.from('perfiles')
-          .select('user_id').eq('colegiado_numero', ssoColegiado).maybeSingle();
-        const ownerExists = !!ownerRow && ownerRow.user_id !== currentUser.id;
-        if (!ownerExists) {
-          await saveUserProfile(currentUser.id, {
-            colegiado_numero: ssoColegiado,
-            nombre: ssoNombre || '',
-            colegiado_activo: true,
-          });
-        } else {
-          console.warn('[SSO créditos] Colegiado', ssoColegiado, 'ya pertenece a otro usuario; no se reclama.');
-        }
-        window.history.replaceState(null, '', window.location.pathname);
-        await loadUserProfile(currentUser.id);
-      } else {
-        await handlePostAuthColData(currentUser.id);
-        await loadUserProfile(currentUser.id);
-      }
-    } catch {}
+    try { await handlePostAuthColData(currentUser.id); await loadUserProfile(currentUser.id); } catch {}
   }
 
   if (__USER_PROFILE?.colegiado_numero) {
@@ -600,7 +610,7 @@ function updateEnterAdminBtn() {
   if (!btn) return;
   const adminVisible = adminSection && adminSection.style.display !== 'none';
   // Solo mostrar si: es admin verificado del aula, NO está ya activo en admin, y NO está viendo el panel
-  btn.style.display = (__ADMIN_ROLE_FROM_AULA && !__ADMIN_ACTIVE && !adminVisible) ? '' : 'none';
+  btn.style.display = ((__ADMIN_ROLE_FROM_AULA || __USER_PROFILE?.is_admin) && !__ADMIN_ACTIVE && !adminVisible) ? '' : 'none';
 }
 
 function updateResumeAdminBtn() {
@@ -692,9 +702,27 @@ function showAdminTab(tabId) {
     p.style.display = p.id === `adminTab-${tabId}` ? '' : 'none';
   });
   // Cargar datos solo cuando la pestaña se muestra
-  if (tabId === 'registros') renderAdmin();
+  if (tabId === 'registros') { renderAdmin(); renderExclusionRequests(); }
   if (tabId === 'reporte') renderReport();
+  if (tabId === 'configuracion') loadAccreditationSettings();
 }
+
+async function loadAccreditationSettings(){const sb=getSupabaseClient();if(!sb)return;const {data,error}=await sb.rpc('creditos_obtener_parametros');if(error)return;const value=Number(data?.horas_por_credito||16);if(value>0)__HOURS_PER_CREDIT=value;const el=document.getElementById('cfgHoursPerCredit');if(el)el.value=value;const cr=document.getElementById('creditos');if(cr&&document.getElementById('horas')?.value)cr.value=calcCreditos(document.getElementById('horas').value);}
+document.getElementById('cfgSaveAccreditationBtn')?.addEventListener('click',async()=>{const sb=getSupabaseClient(),field=document.getElementById('cfgHoursPerCredit'),state=document.getElementById('cfgAccreditationState'),value=Number(field?.value);if(!Number.isFinite(value)||value<=0){if(state)state.textContent='Ingresa un valor mayor a cero.';return;}if(state)state.textContent='Guardando…';const {error}=await sb.rpc('creditos_actualizar_parametros',{p_patch:{horas_por_credito:value}});if(error){if(state)state.textContent='Error: '+sbErrMsg(error);return;}__HOURS_PER_CREDIT=value;if(state)state.textContent='Parámetro actualizado.';const cr=document.getElementById('creditos');if(cr&&document.getElementById('horas')?.value)cr.value=calcCreditos(document.getElementById('horas').value);});
+
+async function renderExclusionRequests() {
+  const sb=getSupabaseClient(),body=document.getElementById('exclusionsBody'),empty=document.getElementById('exclusionsEmpty'); if(!sb||!body)return;
+  body.innerHTML='<tr><td colspan="8">Cargando solicitudes…</td></tr>';
+  const {data:requests,error}=await sb.from('creditos_exclusion_solicitudes').select('*').order('solicitado_en',{ascending:false});
+  if(error){body.innerHTML=`<tr><td colspan="8">No se pudieron cargar: ${sanitize(sbErrMsg(error))}</td></tr>`;return;}
+  const ids=(requests||[]).map(x=>x.registro_id).filter(Boolean);let records=[];
+  if(ids.length){const {data}=await sb.from('registros').select('id,nombre,colegiado_numero,actividad,fecha').in('id',ids);records=data||[];}
+  const byId=new Map(records.map(r=>[r.id,r]));body.innerHTML='';
+  for(const req of requests||[]){const r=byId.get(req.registro_id)||{};const tr=document.createElement('tr');tr.innerHTML=`<td>${sanitize(r.colegiado_numero||r.nombre||'—')}</td><td>${sanitize(r.actividad||'—')}</td><td>${sanitize(r.fecha||'—')}</td><td>${sanitize(req.motivo||'—')}</td><td>${sanitize(String(req.solicitado_en||'').slice(0,10))}</td><td>${sanitize(req.estado||'pending')}</td><td>${sanitize(req.resolucion||'—')}</td><td>${req.estado==='pending'?`<button class="btn primary" data-exclusion-id="${sanitize(req.id)}" data-exclusion-action="approved">Aprobar</button><button class="btn warn" data-exclusion-id="${sanitize(req.id)}" data-exclusion-action="rejected">Rechazar</button>`:''}${req.estado==='approved'?`<button class="btn" data-exclusion-id="${sanitize(req.id)}" data-exclusion-action="restored">Restituir crédito</button>`:''}</td>`;body.appendChild(tr);}
+  if(empty)empty.hidden=(requests||[]).length>0;
+}
+document.getElementById('refreshExclusionsBtn')?.addEventListener('click',renderExclusionRequests);
+document.getElementById('exclusionsBody')?.addEventListener('click',async e=>{const btn=e.target.closest('[data-exclusion-action]');if(!btn)return;const resolution=btn.dataset.exclusionAction,reason=prompt(resolution==='approved'?'Resolución administrativa (opcional):':'Motivo de resolución:','');if(reason===null)return;const sb=getSupabaseClient();if(!sb)return;btn.disabled=true;const {error}=await sb.rpc('creditos_resolve_exclusion',{p_request_id:btn.dataset.exclusionId,p_decision:resolution,p_reason:reason||null});if(error){btn.disabled=false;showToast('No se pudo resolver: '+sbErrMsg(error),'error');return;}showToast('Solicitud de exclusión actualizada.');await renderExclusionRequests();await renderAdmin();});
 
 // "Volver al inicio" — solo navega, no termina la sesión admin
 document.getElementById('backToMainBtn')?.addEventListener('click', () => {
@@ -1192,7 +1220,7 @@ authVerificarBtn?.addEventListener('click', async () => {
     }
     const estatus = (data.estatus || '').toUpperCase();
     const isActivo = estatus === 'ACTIVO';
-    __AUTH_MODAL_COLEGIADO_DATA = { numero, nombre: data.nombre || '', activo: isActivo, estatus };
+    __AUTH_MODAL_COLEGIADO_DATA = { numero, nombre: data.nombre || '', activo: isActivo, estatus, link_proof: data.link_proof || null };
     if (authColegiadoInfo) {
       authColegiadoInfo.className = `colegiado-info ${isActivo ? 'status-activo' : 'status-inactivo'}`;
       authColegiadoInfo.innerHTML = `
@@ -1329,25 +1357,16 @@ async function handlePostAuthColData(userId) {
   if (!pending) return;
   let colData;
   try { colData = JSON.parse(pending); } catch { sessionStorage.removeItem('pendingColData'); return; }
+  if (colData.numero === GUEST_COLEGIADO) { showToast('La cuenta de prueba no puede vincular un número de colegiado.','warn'); return; }
+  if (!colData.link_proof) { showToast('La verificación venció. Vuelve a verificar tu número de colegiado para vincular la cuenta.','warn'); return; }
+  const {data:{session}}=await sb.auth.getSession();
+  const response=await fetch(window.SB_URL+'/functions/v1/consultar-colegiado',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${session?.access_token||''}`},body:JSON.stringify({action:'link',proof:colData.link_proof})});
+  let result={};try{result=await response.json();}catch{}
+  if(!response.ok){if(response.status===409&&result.vinculo_pendiente_revision)showToast('Tu número requiere revisión de vinculación. Contacta a CAEDUC.','warn');else showToast(result.error||'No se pudo vincular el número verificado.','error');return;}
   sessionStorage.removeItem('pendingColData');
-  if (colData.numero !== GUEST_COLEGIADO) {
-    const { data: existing } = await sb.from('perfiles').select('user_id').eq('colegiado_numero', colData.numero).maybeSingle();
-    if (existing?.user_id && existing.user_id !== userId) {
-      await sb.auth.signOut();
-      showToast('Este número de colegiado ya está vinculado a otra cuenta. Contacta al administrador si crees que es un error.', 'error');
-      showUnauthenticatedUI();
-      updateAuthButton(false);
-      return;
-    }
-  }
-  await saveUserProfile(userId, {
-    colegiado_numero: colData.numero,
-    colegiado_activo: colData.activo,
-    nombre: colData.nombre || '',
-  });
 }
 
-getSupabaseClient()?.auth.onAuthStateChange(async (_evt, session) => {
+getSupabaseClient()?.auth.onAuthStateChange((_evt, session) => {
   __CACHED_SESSION = session || null;
   const isLoggedIn = !!session?.user;
   updateAuthButton(isLoggedIn);
@@ -1357,16 +1376,18 @@ getSupabaseClient()?.auth.onAuthStateChange(async (_evt, session) => {
     showUnauthenticatedUI();
     return;
   }
-  await handlePostAuthColData(session.user.id);
-  const profile = await loadUserProfile(session.user.id);
-  if (profile?.colegiado_numero) {
-    applyProfileToUI(profile);
-    showMainDashboardUI();
-    await loadAndRender();
-    loadAulaVirtualCerts();
-  } else {
-    showProfileSetupUI();
-  }
+  setTimeout(async()=>{
+    if(__CACHED_SESSION?.user?.id!==session.user.id)return;
+    try {
+      await handlePostAuthColData(session.user.id);
+      const profile = await loadUserProfile(session.user.id);
+      if (profile?.colegiado_numero) {
+        applyProfileToUI(profile); showMainDashboardUI();
+        await loadAndRender(); loadAulaVirtualCerts(); loadAccreditationSettings();
+        window.AnnualCertificates?.refresh?.().catch?.(()=>{});
+      } else showProfileSetupUI();
+    } catch(error) { console.error('Error cargando perfil:',error); showToast('No se pudo cargar tu perfil. Actualiza la página e intenta de nuevo.','error'); }
+  },0);
 });
 
 /* =======================================================
@@ -1390,21 +1411,20 @@ async function loadAndRender() {
   }
   if (__USER_PROFILE) { try { applyProfileToUI(__USER_PROFILE); } catch {} }
   else { try { precargarDesdeLocalStorage(userId); } catch {}; try { await precargarDatosDesdeUltimoRegistro(userId); } catch {} }
-  // Filtramos por colegiado_numero cuando el perfil ya lo tiene, para incluir
-  // registros creados bajo otras cuentas auth del mismo colegiado (RLS lo permite).
-  // Si aún no hay perfil/colegiado vinculado, caemos al filtro por usuario_id.
-  const colegiadoFiltro = __USER_PROFILE?.colegiado_numero || '';
-  let q = sb.from('registros').select('*');
-  q = colegiadoFiltro ? q.eq('colegiado_numero', colegiadoFiltro) : q.eq('usuario_id', userId);
-  q = q.order('created_at', { ascending: false });
-  if (__HAS_DELETED_AT) q = q.is('deleted_at', null);
+  let q = sb.from('creditos_registros_elegibles').select('*').eq('usuario_id', userId);
+  q = q.order('fecha', { ascending: false }).order('id',{ascending:false});
   const { data, error } = await q;
   if (error) { console.error('loadAndRender error:', error); showToast('No se pudieron cargar registros: ' + sbErrMsg(error), 'error'); return; }
   const rows = data || [];
   __USER_ROWS_CACHE = rows;
+  let rq=sb.from('registros').select('*').eq('usuario_id',userId).order('created_at',{ascending:false});
+  if(__HAS_DELETED_AT)rq=rq.is('deleted_at',null);
+  const {data:requestRows}=await rq; __USER_REQUEST_ROWS_CACHE=requestRows||[];
   updateUserTotalsUI(rows);
   populateYearSelect(rows);
-  renderTabla(rows);
+  populateHistoryYear(rows);
+  renderTabla(getRowsForSelectedHistoryYear(rows));
+  renderMemberRequests();
 }
 
 function updateUserTotalsUI(rows) {
@@ -1417,11 +1437,8 @@ function updateUserTotalsUI(rows) {
   if (!enabled) { hideYearSelector(); if (consolidadoState) consolidadoState.textContent = '—'; }
 
   // Stats bar: solo registros del año en curso
-  const currentYear = new Date().getFullYear();
-  const yearRows = (rows || []).filter(r => {
-    const y = new Date(r.fecha || r.created_at || '').getFullYear();
-    return y === currentYear;
-  });
+  const currentYear = currentAcademicYear();
+  const yearRows = (rows || []).filter(r => activityYear(r) === currentYear);
   const yearCred = yearRows.reduce((acc, r) => acc + (Number(r.creditos) || 0), 0);
   const yearCredRounded = Math.round(yearCred * 100) / 100;
 
@@ -1431,11 +1448,40 @@ function updateUserTotalsUI(rows) {
   if (statCred) statCred.textContent = yearCredRounded;
   if (statAct) statAct.textContent = yearRows.length;
   if (statAnios) statAnios.textContent = currentYear;
+  const nameEl=document.getElementById('dashboardName'); if(nameEl) nameEl.textContent=(__USER_PROFILE?.nombre || rows?.[0]?.nombre || 'colegiado').split(' ')[0];
+  const pending=(__USER_REQUEST_ROWS_CACHE||[]).filter(r=>String(r.review_status||'approved').toLowerCase()==='pending' && !r.deleted_at);
+  const pendingEl=document.getElementById('dashboardPending'); if(pendingEl) pendingEl.textContent=pending.length;
+  const countEl=document.getElementById('dashboardCertificates'); if(countEl) countEl.textContent=document.getElementById('certificatesBody')?.children.length||0;
+  renderDashboardYear(rows);
 }
+
+function activityYear(r) { const y=String(r?.fecha||'').slice(0,4); return /^\d{4}$/.test(y)?Number(y):null; }
+function currentAcademicYear(){const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Guatemala',year:'numeric'}).formatToParts(new Date());return Number(parts.find(p=>p.type==='year')?.value)||new Date().getFullYear();}
+function isApprovedCredit(r) { return !r?.deleted_at && !['pending','rejected','excluded'].includes(String(r?.review_status||'approved').toLowerCase()); }
+function populateHistoryYear(rows) {
+  const years=[...new Set([...getYearsFromRows(rows),currentAcademicYear()])].sort((a,b)=>b-a), selects=['historyYear','dashboardYear'];
+  for(const id of selects){const sel=document.getElementById(id);if(!sel)continue;const prior=sel.value;sel.innerHTML=(id==='historyYear'?'<option value="all">Todos los años</option>':'')+years.map(y=>`<option value="${y}">${y}</option>`).join(''); if([...sel.options].some(o=>o.value===prior))sel.value=prior;else sel.value=String(new Date().getFullYear());}
+}
+function getRowsForSelectedHistoryYear(rows) { const v=document.getElementById('historyYear')?.value||'all'; return v==='all'?rows:(rows||[]).filter(r=>activityYear(r)===Number(v)); }
+function renderDashboardYear(rows) {
+  const y=Number(document.getElementById('dashboardYear')?.value||currentAcademicYear());
+  const approved=(rows||[]).filter(r=>activityYear(r)===y);
+  const credits=approved.reduce((n,r)=>n+(Number(r.creditos)||0),0), hours=approved.reduce((n,r)=>n+(Number(r.horas)||0),0);
+  const c=document.getElementById('dashboardCredits'),h=document.getElementById('dashboardHours'),a=document.getElementById('dashboardActivities');
+  if(c)c.textContent=(Math.round(credits*100)/100).toFixed(2); if(h)h.textContent=`${hours} horas acreditadas`; if(a)a.textContent=approved.length;
+}
+function renderMemberRequests() {
+  const body=document.getElementById('requestsBody'),empty=document.getElementById('requestsEmpty'); if(!body)return;
+  const rows=(__USER_REQUEST_ROWS_CACHE||[]).filter(r=>!r.deleted_at);
+  body.innerHTML=rows.map(r=>{const status=String(r.review_status||'approved').toLowerCase(),label={approved:'Aprobada',pending:'En revisión',rejected:'Rechazada'}[status]||status;return `<tr><td>${sanitize(r.actividad||'')}</td><td>${sanitize(r.fecha||'—')}</td><td>${sanitize(r.correlativo||'Solicitud')}</td><td><span class="status-pill ${status==='approved'?'approved':status==='rejected'?'rejected':'pending'}">${sanitize(label)}</span></td><td>${sanitize(r.review_reason||r.review_note||'—')}</td></tr>`;}).join('');
+  if(empty)empty.hidden=rows.length>0;
+}
+document.getElementById('historyYear')?.addEventListener('change',()=>renderTabla(getRowsForSelectedHistoryYear(__USER_ROWS_CACHE||[])));
+document.getElementById('dashboardYear')?.addEventListener('change',()=>renderDashboardYear(__USER_ROWS_CACHE||[]));
 
 function getYearsFromRows(rows) {
   const years = new Set();
-  for (const r of (rows || [])) { const y = new Date(r.fecha || r.created_at || '').getFullYear(); if (y && !isNaN(y)) years.add(y); }
+  for (const r of (rows || [])) { const y = activityYear(r); if (y) years.add(y); }
   return [...years].sort((a, b) => b - a);
 }
 
@@ -1465,7 +1511,7 @@ downloadByYearBtn?.addEventListener('click', () => {
 downloadYearBtn?.addEventListener('click', async () => {
   const selectedYear = yearSelect?.value;
   if (!selectedYear) { showToast('Selecciona un año.', 'warn'); return; }
-  const yearRows = (__USER_ROWS_CACHE || []).filter(r => new Date(r.fecha || r.created_at || '').getFullYear() === Number(selectedYear));
+  const yearRows = (__USER_ROWS_CACHE || []).filter(r => activityYear(r) === Number(selectedYear));
   if (!yearRows.length) { showToast('No hay registros para el año ' + selectedYear, 'warn'); return; }
   try {
     if (consolidadoState) consolidadoState.textContent = 'Generando reporte ' + selectedYear + '...';
@@ -1494,7 +1540,6 @@ function renderTabla(rows) {
       <td>
         <button class="btn" data-id="${r.id}" data-action="pdf" type="button">PDF</button>
         ${compBtn}
-        <button class="btn warn" data-id="${r.id}" data-corr="${sanitize(r.correlativo)}" data-action="userdel" type="button">Borrar</button>
       </td>`;
     tablaBody.appendChild(tr);
   }
@@ -1512,21 +1557,6 @@ tablaBody?.addEventListener('click', async e => {
     await generarConstanciaPDF(rows[0]).catch(() => showToast('Error al generar PDF', 'error'));
   }
   if (act === 'dl') await downloadComprobante(btn.getAttribute('data-path'));
-  if (act === 'userdel') {
-    const corr = btn.getAttribute('data-corr') || '—';
-    const id = btn.getAttribute('data-id');
-    const ok = confirm(`¿Deseas eliminar el registro ${corr}?\n\nEsta acción no se puede deshacer.`);
-    if (!ok) return;
-    if (__HAS_DELETED_AT) {
-      const { error: upErr } = await sb.from('registros').update({ deleted_at: new Date().toISOString() }).eq('id', id);
-      if (upErr) { showToast('No se pudo eliminar: ' + sbErrMsg(upErr), 'error'); return; }
-    } else {
-      const { error: delErr } = await sb.from('registros').delete().eq('id', id);
-      if (delErr) { showToast('No se pudo eliminar: ' + sbErrMsg(delErr), 'error'); return; }
-    }
-    showToast('Registro ' + corr + ' eliminado.');
-    await loadAndRender();
-  }
 });
 
 downloadConsolidadoBtn?.addEventListener('click', async () => {
@@ -1639,43 +1669,9 @@ form?.addEventListener('submit', async e => {
     }
     if (submitBtn) submitBtn.innerHTML = '<span class="verifying-spinner"></span> Guardando registro…';
     const payload = { usuario_id: user.id, nombre, telefono, colegiado_numero: colegiadoNumero, colegiado_activo: colegiadoActivo, actividad, institucion, tipo, fecha, horas, creditos, observaciones, archivo_url, archivo_mime, hash };
-    const anonKey = window.SB_KEY || '';
-    let inserted = null;
-    try {
-      inserted = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', `${window.SB_URL}/rest/v1/registros`, true);
-        xhr.setRequestHeader('Content-Type', 'application/json');
-        xhr.setRequestHeader('Authorization', 'Bearer ' + accessToken);
-        xhr.setRequestHeader('apikey', anonKey);
-        xhr.setRequestHeader('Prefer', 'return=representation');
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) { try { const rows = JSON.parse(xhr.responseText); resolve(Array.isArray(rows) ? rows[0] : rows); } catch { resolve(null); } }
-          else { let msg = 'Error ' + xhr.status; try { const j = JSON.parse(xhr.responseText); msg = j.message || j.details || j.hint || msg; } catch {} reject(new Error(msg)); }
-        };
-        xhr.onerror = () => reject(new Error('Error de red'));
-        xhr.ontimeout = () => reject(new Error('Timeout XHR'));
-        xhr.timeout = 30000;
-        xhr.send(JSON.stringify(payload));
-      });
-    } catch (xhrErr) {
-      console.warn('[SUBMIT] XHR insert failed:', xhrErr.message);
-      if (submitBtn) submitBtn.innerHTML = '<span class="verifying-spinner"></span> Verificando…';
-      await new Promise(r => setTimeout(r, 2000));
-      try {
-        const checkXhr = await new Promise((resolve, reject) => {
-          const x = new XMLHttpRequest();
-          x.open('GET', `${window.SB_URL}/rest/v1/registros?hash=eq.${encodeURIComponent(hash)}&select=*&limit=1`, true);
-          x.setRequestHeader('Authorization', 'Bearer ' + accessToken);
-          x.setRequestHeader('apikey', anonKey);
-          x.onload = () => { if (x.status >= 200 && x.status < 300) { try { resolve(JSON.parse(x.responseText)); } catch { resolve([]); } } else resolve([]); };
-          x.onerror = () => resolve([]); x.ontimeout = () => resolve([]);
-          x.timeout = 10000; x.send();
-        });
-        if (checkXhr.length > 0) inserted = checkXhr[0];
-      } catch (e) { console.error('Fallback check failed:', e); }
-    }
-    if (!inserted) { showToast('No se pudo confirmar el registro. Revisa "Mis registros" — es posible que se haya guardado.', 'error'); await loadAndRender().catch(() => {}); return; }
+    const { data: insertedId, error: submitError } = await sb.rpc('creditos_submit_manual', { p_payload: payload });
+    if (submitError) throw submitError;
+    if (!insertedId) { showToast('No se recibió confirmación del envío.', 'error'); return; }
     guardarDatosRapidos(user.id, nombre, telefono, colegiadoNumero);
     // Actualizar perfil si cambió nombre o teléfono
     const profileUpdates = {};
@@ -1685,13 +1681,10 @@ form?.addEventListener('submit', async e => {
       saveUserProfile(user.id, profileUpdates).catch(() => {});
       applyProfileToUI(__USER_PROFILE);
     }
-    if (submitBtn) submitBtn.innerHTML = '<span class="verifying-spinner"></span> Generando constancia…';
-    try { await Promise.race([generarConstanciaPDF(inserted, fileRef), new Promise((_, reject) => setTimeout(() => reject(new Error('PDF timeout')), 15000))]); }
-    catch (pdfErr) { console.error('PDF error:', pdfErr); showToast('Registro guardado ✅, pero la constancia no pudo generarse. Puedes regenerarla desde el historial.', 'warn'); }
-    showToast('✅ Registro guardado y constancia generada.');
+    showToast('✅ Solicitud enviada. La actividad aparecerá en tus créditos cuando sea aprobada.');
     form.reset(); if (preview) preview.innerHTML = ''; if (creditosEl) creditosEl.value = '';
     if (__USER_PROFILE) { try { applyProfileToUI(__USER_PROFILE); } catch {} }
-    fileRef = null; markUploaderError(false);
+    fileRef = null; markUploaderError(false); __activityWizardStep=1; paintActivityWizard();
     await loadAndRender().catch(e => console.warn('Error recargando historial:', e));
     try { await actualizarConsolidadoEnStorage(user.id, __USER_ROWS_CACHE); } catch (e) { console.warn('No se pudo actualizar consolidado:', e); }
   } catch (fatalErr) {
@@ -1809,9 +1802,15 @@ async function renderAdmin() {
   const { data: rows, error } = await fetchAllRows(buildAdminRegistrosQuery);
   if (error) { exportStatus && (exportStatus.textContent = 'Error al cargar: ' + sbErrMsg(error)); showToast('No se pudieron cargar registros: ' + sbErrMsg(error), 'error'); if (diagBox) diagBox.textContent = 'Diagnóstico: ' + sbErrMsg(error); return; }
   if (!adminTbody) return;
+  __ADMIN_ROWS=rows||[];
+  const pageSize=50, maxPage=Math.max(1,Math.ceil(__ADMIN_ROWS.length/pageSize));
+  __ADMIN_PAGE=Math.min(__ADMIN_PAGE,maxPage);
+  const pageRows=__ADMIN_ROWS.slice((__ADMIN_PAGE-1)*pageSize,__ADMIN_PAGE*pageSize);
+  const pageLabel=document.getElementById('adminPageLabel'); if(pageLabel)pageLabel.textContent=`Página ${__ADMIN_PAGE} de ${maxPage}`;
+  const prev=document.getElementById('adminPrevPage'),next=document.getElementById('adminNextPage'); if(prev)prev.disabled=__ADMIN_PAGE<=1;if(next)next.disabled=__ADMIN_PAGE>=maxPage;
   adminTbody.innerHTML = '';
-  for (const r of rows || []) {
-    const estado = r.deleted_at ? 'Eliminado' : 'Activo';
+  for (const r of pageRows) {
+    const estado = r.deleted_at ? 'Eliminado' : ({pending:'En revisión',rejected:'Rechazada',excluded:'Excluida',approved:'Aprobada'}[String(r.review_status||'approved').toLowerCase()]||'Aprobada');
     const dlBtn = r.archivo_url ? `<button class="btn" data-action="dl" data-path="${sanitize(r.archivo_url)}" type="button">Descargar</button>` : '';
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -1824,6 +1823,7 @@ async function renderAdmin() {
       <td>
         <button class="btn" data-id="${r.id}" data-action="pdf" type="button">PDF</button>
         ${dlBtn}
+        ${!r.deleted_at && String(r.review_status||'approved').toLowerCase()==='pending' ? `<button class="btn primary" data-id="${r.id}" data-action="approve" type="button">Aprobar</button><button class="btn warn" data-id="${r.id}" data-action="reject" type="button">Rechazar</button>` : ''}
         ${r.deleted_at ? '' : `<button class="btn warn" data-id="${r.id}" data-corr="${sanitize(r.correlativo)}" data-action="del" type="button">Eliminar</button>`}
       </td>`;
     adminTbody.appendChild(tr);
@@ -1836,13 +1836,18 @@ async function renderAdmin() {
   }
 }
 
-adminSearchBtn?.addEventListener('click', async () => { currentAdminFilter = (adminSearch?.value || '').trim() || null; await renderAdmin(); });
-adminClearSearch?.addEventListener('click', async () => { currentAdminFilter = null; if (adminSearch) adminSearch.value = ''; await renderAdmin(); });
+let __ADMIN_ROWS=[], __ADMIN_PAGE=1;
+document.getElementById('adminPrevPage')?.addEventListener('click',()=>{if(__ADMIN_PAGE>1){__ADMIN_PAGE--;renderAdmin();}});
+document.getElementById('adminNextPage')?.addEventListener('click',()=>{if(__ADMIN_PAGE<Math.ceil(__ADMIN_ROWS.length/50)){__ADMIN_PAGE++;renderAdmin();}});
+
+adminSearchBtn?.addEventListener('click', async () => { currentAdminFilter = (adminSearch?.value || '').trim() || null; __ADMIN_PAGE=1; await renderAdmin(); });
+adminClearSearch?.addEventListener('click', async () => { currentAdminFilter = null; if (adminSearch) adminSearch.value = ''; __ADMIN_PAGE=1; await renderAdmin(); });
 adminSearch?.addEventListener('keydown', async e => { if (e.key === 'Enter') { e.preventDefault(); adminSearchBtn?.click(); } });
 showDeleted?.addEventListener('change', () => renderAdmin());
 
 // Filtros de año y rango de fechas en el panel admin
 document.getElementById('adminYearFilter')?.addEventListener('change', () => {
+  __ADMIN_PAGE=1;
   // Año excluye rango personalizado
   const fromEl = document.getElementById('adminDateFrom');
   const toEl = document.getElementById('adminDateTo');
@@ -1874,8 +1879,15 @@ document.getElementById('adminTable')?.addEventListener('click', async e => {
   const action = btn.getAttribute('data-action');
   const id = btn.getAttribute('data-id');
   const sb = getSupabaseClient(); if (!sb) { showToast('Supabase no disponible.', 'error'); return; }
+  if (action === 'approve' || action === 'reject') {
+    const reason=action==='reject'?prompt('Motivo del rechazo (se mostrará al colegiado):',''):null;
+    if(action==='reject' && reason===null)return;
+    const {error}=await sb.rpc('creditos_review_submission',{p_id:id,p_decision:action==='approve'?'approved':'rejected',p_reason:reason||null});
+    if(error){showToast('No se pudo resolver la solicitud: '+sbErrMsg(error),'error');return;}
+    showToast(action==='approve'?'Actividad aprobada.':'Solicitud rechazada.'); await renderAdmin(); await loadAndRender(); return;
+  }
   if (action === 'pdf') {
-    const { data: rows, error } = await sb.from('registros').select('*').eq('id', id).limit(1);
+    const { data: rows, error } = await sb.from('creditos_registros_elegibles').select('*').eq('id', id).limit(1);
     if (error || !rows?.length) return showToast('Registro no disponible: ' + (error ? sbErrMsg(error) : 'no encontrado'), 'error');
     await generarConstanciaPDF(rows[0]).catch(() => showToast('Error al generar PDF', 'error'));
   }
@@ -1884,8 +1896,7 @@ document.getElementById('adminTable')?.addEventListener('click', async e => {
     const corr = btn.getAttribute('data-corr') || '—';
     const ok = confirm(`¿Eliminar (soft delete) el registro con correlativo ${corr}?`);
     if (!ok) return;
-    const patch = __HAS_DELETED_AT ? { deleted_at: new Date().toISOString() } : {};
-    const { error: upErr } = await sb.from('registros').update(patch).eq('id', id);
+    const { error: upErr } = await sb.rpc('creditos_archivar_registro', { p_id: id });
     if (upErr) { console.error(upErr); showToast('No se pudo eliminar (RLS): ' + sbErrMsg(upErr), 'error'); return; }
     showToast('Registro marcado como eliminado.');
     await renderAdmin();
@@ -2153,9 +2164,9 @@ async function renderReport() {
   const bounds = getReportBounds();
   const notDeleted = q => (__HAS_DELETED_AT ? q.is('deleted_at', null) : q);
   const [cur, hist] = await Promise.all([
-    fetchAllRows(() => applyRepRange(notDeleted(sb.from('registros').select('*')), basis, bounds.from, bounds.to)
+    fetchAllRows(() => applyRepRange(notDeleted(sb.from('creditos_registros_elegibles').select('*')), basis, bounds.from, bounds.to)
       .order(basis, { ascending: true }).order('id', { ascending: true })),
-    fetchAllRows(() => notDeleted(sb.from('registros').select('id,usuario_id,colegiado_numero,nombre,fecha,created_at'))
+    fetchAllRows(() => notDeleted(sb.from('creditos_registros_elegibles').select('id,usuario_id,colegiado_numero,nombre,fecha,created_at'))
       .order('id', { ascending: true })),
   ]);
   if (seq !== __REP_SEQ) return; // llegó una consulta más reciente
@@ -2557,32 +2568,11 @@ document.getElementById('printRegistros')?.addEventListener('click', () => downl
 
 /* Gestión de usuarios (superadmin) */
 userCheckBtn?.addEventListener('click', async () => {
-  if (!isSuperAdmin) { showToast('Solo superadmin puede usar esta opción.', 'warn'); return; }
-  const sb = getSupabaseClient(); if (!sb) { showToast('Supabase no disponible.', 'error'); return; }
-  const email = (userAdminEmail?.value || '').trim();
-  if (!email) { showToast('Ingresa el correo del usuario.', 'warn'); return; }
-  try {
-    if (userAdminState) userAdminState.textContent = 'Consultando...';
-    const { data, error } = await sb.rpc('check_user_status', { target_email: email });
-    if (error) { if (userAdminState) userAdminState.textContent = 'Error: ' + sbErrMsg(error); return; }
-    if (userAdminState) userAdminState.textContent = data?.message || JSON.stringify(data);
-  } catch (e) { if (userAdminState) userAdminState.textContent = 'Error: ' + (e?.message || e); }
+  if (userAdminState) userAdminState.textContent = 'Consulta de estado suspendida; usa los controles protegidos de autenticación institucional.';
 });
 
 userActivateBtn?.addEventListener('click', async () => {
-  if (!isSuperAdmin) { showToast('Solo superadmin puede usar esta opción.', 'warn'); return; }
-  const sb = getSupabaseClient(); if (!sb) { showToast('Supabase no disponible.', 'error'); return; }
-  const email = (userAdminEmail?.value || '').trim();
-  if (!email) { showToast('Ingresa el correo del usuario.', 'warn'); return; }
-  const ok = confirm('¿Activar la cuenta de ' + email + '?\nEsta acción confirma su correo sin necesidad de verificación.');
-  if (!ok) return;
-  try {
-    if (userAdminState) userAdminState.textContent = 'Activando...';
-    const { data, error } = await sb.rpc('activate_user_by_email', { target_email: email });
-    if (error) { if (userAdminState) userAdminState.textContent = 'Error: ' + sbErrMsg(error); return; }
-    if (userAdminState) userAdminState.textContent = data?.message || 'Usuario activado.';
-    if (data?.success) showToast(data.message);
-  } catch (e) { if (userAdminState) userAdminState.textContent = 'Error: ' + (e?.message || e); }
+  if (userAdminState) userAdminState.textContent = 'La activación manual por correo está deshabilitada para preservar la verificación de cuenta.';
 });
 
 makeAdminBtn?.addEventListener('click', async () => {
@@ -2594,10 +2584,10 @@ makeAdminBtn?.addEventListener('click', async () => {
   if (!ok) return;
   try {
     if (adminRoleState) adminRoleState.textContent = 'Procesando...';
-    const { data, error } = await sb.rpc('make_user_admin', { target_email: email });
+    const { data, error } = await sb.rpc('creditos_superadmin_set', { p_email: email, p_enabled: true });
     if (error) { if (adminRoleState) adminRoleState.textContent = 'Error: ' + sbErrMsg(error); return; }
-    if (adminRoleState) adminRoleState.textContent = data?.message || 'Superadmin asignado.';
-    if (data?.success) showToast(data.message);
+    if (adminRoleState) adminRoleState.textContent = data?.message || 'Permiso actualizado.';
+    showToast(data?.message || 'Superadmin asignado.');
   } catch (e) { if (adminRoleState) adminRoleState.textContent = 'Error: ' + (e?.message || e); }
 });
 
@@ -2610,10 +2600,10 @@ removeAdminBtn?.addEventListener('click', async () => {
   if (!ok) return;
   try {
     if (adminRoleState) adminRoleState.textContent = 'Procesando...';
-    const { data, error } = await sb.rpc('remove_user_admin', { target_email: email });
+    const { data, error } = await sb.rpc('creditos_superadmin_set', { p_email: email, p_enabled: false });
     if (error) { if (adminRoleState) adminRoleState.textContent = 'Error: ' + sbErrMsg(error); return; }
-    if (adminRoleState) adminRoleState.textContent = data?.message || 'Permisos removidos.';
-    if (data?.success) showToast(data.message);
+    if (adminRoleState) adminRoleState.textContent = data?.message || 'Permiso actualizado.';
+    showToast(data?.message || 'Permisos removidos.');
   } catch (e) { if (adminRoleState) adminRoleState.textContent = 'Error: ' + (e?.message || e); }
 });
 
@@ -2657,7 +2647,7 @@ async function pdfFirstPageToDataURL(blob, scale = 1.4) {
   if (!window.pdfjsLib) return null;
   const url = URL.createObjectURL(blob);
   try {
-    const pdf = await pdfjsLib.getDocument({ url }).promise;
+    const pdf = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
     const page = await pdf.getPage(1);
     const viewport = page.getViewport({ scale });
     const canvas = document.createElement('canvas');
@@ -3066,7 +3056,7 @@ document.getElementById('setupVerificarBtn')?.addEventListener('click', async ()
     }
     const estatus = (data.estatus || '').toUpperCase();
     const isActivo = estatus === 'ACTIVO';
-    __SETUP_VERIFIED_DATA = { numero, nombre: data.nombre || '', activo: isActivo };
+    __SETUP_VERIFIED_DATA = { numero, nombre: data.nombre || '', activo: isActivo, link_proof: data.link_proof || null };
     if (infoDiv) {
       infoDiv.className = `colegiado-info ${isActivo ? 'status-activo' : 'status-inactivo'}`;
       infoDiv.innerHTML = `
@@ -3102,12 +3092,12 @@ document.getElementById('setupGuardarBtn')?.addEventListener('click', async () =
   const user = __CACHED_SESSION?.user;
   if (!user) { showToast('Sesión expirada. Recarga la página.', 'error'); if (btn) btn.disabled = false; return; }
 
-  const error = await saveUserProfile(user.id, {
-    colegiado_numero: __SETUP_VERIFIED_DATA.numero,
-    colegiado_activo: __SETUP_VERIFIED_DATA.activo,
-    nombre,
-    telefono,
-  });
+  if(!__SETUP_VERIFIED_DATA.link_proof){if(stateEl)stateEl.textContent='La verificación venció. Verifica nuevamente tu número.';if(btn)btn.disabled=false;return;}
+  const sb=getSupabaseClient(),{data:{session}}=await sb.auth.getSession();
+  const linkRes=await fetch(window.SB_URL+'/functions/v1/consultar-colegiado',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${session?.access_token||''}`},body:JSON.stringify({action:'link',proof:__SETUP_VERIFIED_DATA.link_proof})});
+  let linkData={};try{linkData=await linkRes.json();}catch{}
+  if(!linkRes.ok){if(stateEl)stateEl.textContent=linkData.vinculo_pendiente_revision?'Tu vínculo requiere revisión administrativa.':(linkData.error||'No se pudo confirmar tu identidad.');if(btn)btn.disabled=false;return;}
+  const error = await saveUserProfile(user.id, { nombre, telefono });
 
   if (error) {
     if (stateEl) stateEl.textContent = 'Error: ' + sbErrMsg(error);
@@ -3214,15 +3204,17 @@ async function refreshAvEstado(certs, colegiadoNum, userId) {
   const estado = new Map();
   if (codes.length) {
     // Por colegiado_numero (cubre cuentas auth duplicadas); incluye los retirados.
-    let q = sb.from('registros').select('id, hash, deleted_at').in('hash', codes);
+    let q = sb.from('registros').select('id, hash, deleted_at, review_status').in('hash', codes);
     q = colegiadoNum ? q.eq('colegiado_numero', colegiadoNum) : q.eq('usuario_id', userId);
     const { data } = await q;
     (data || []).forEach(r => {
       if (!r.hash) return;
       const prev = estado.get(r.hash);
       // Si hubiera más de una fila, manda la activa.
-      if (!prev || (prev.retirado && !r.deleted_at)) estado.set(r.hash, { id: r.id, retirado: !!r.deleted_at });
+      if (!prev || (prev.retirado && !r.deleted_at)) estado.set(r.hash, { id: r.id, retirado: !!r.deleted_at, solicitud:null });
     });
+    const registroIds=[...estado.values()].map(v=>v.id).filter(Boolean);
+    if(registroIds.length){const {data:sols}=await sb.from('creditos_exclusion_solicitudes').select('registro_id,estado').in('registro_id',registroIds).order('solicitado_en',{ascending:false});for(const s of sols||[]){const entry=[...estado.values()].find(v=>v.id===s.registro_id);if(entry&&!entry.solicitud)entry.solicitud=s.estado;}}
   }
   __AV_CERTS = certs || [];
   __AV_ESTADO = estado;
@@ -3247,10 +3239,11 @@ function renderAvCerts() {
       <td>${(() => {
         const est = __AV_ESTADO.get(cert.certificate_code);
         const code = sanitize(cert.certificate_code);
+        if (est && est.solicitud==='pending') return `<span class="status-pill pending">Exclusión en revisión</span>`;
+        if (est && est.solicitud==='approved') return `<span class="status-pill rejected">Excluido</span>`;
         if (est && !est.retirado) return `<span class="muted" style="font-size:13px;display:block;margin-bottom:4px">✓ En tu registro</span>`
-          + `<button class="btn warn" data-cert="${code}" data-av-accion="retirar" type="button" style="padding:4px 10px;font-size:13px">Retirar</button>`;
-        if (est && est.retirado) return `<span class="muted" style="font-size:13px;display:block;margin-bottom:4px">Retirado</span>`
-          + `<button class="btn" data-cert="${code}" data-av-accion="restaurar" type="button" style="padding:4px 10px;font-size:13px">Agregar de nuevo</button>`;
+          + `<button class="btn warn" data-cert="${code}" data-av-accion="retirar" type="button" style="padding:4px 10px;font-size:13px">Solicitar exclusión</button>`;
+        if (est && est.retirado) return `<span class="muted" style="font-size:13px;display:block;margin-bottom:4px">Retirado · requiere restitución autorizada</span>`;
         return `<button class="btn" data-cert="${code}" data-av-accion="restaurar" type="button" style="padding:4px 10px;font-size:13px">Agregar</button>`;
       })()}</td>`;
     tbody.appendChild(tr);
@@ -3268,17 +3261,17 @@ document.getElementById('avCertsBody')?.addEventListener('click', async e => {
   if (!sb || !cert) return;
   if (accion === 'retirar') {
     if (!est || est.retirado) return;
-    const ok = confirm(`¿Retirar "${cert.video_title}" de tu registro de créditos?\n\nPodrás volver a agregarlo cuando quieras.`);
-    if (!ok) return;
-    btn.disabled = true; btn.textContent = 'Retirando…';
-    const { error } = await sb.from('registros').update({ deleted_at: new Date().toISOString() }).eq('id', est.id);
-    if (error) { showToast('No se pudo retirar: ' + sbErrMsg(error), 'error'); renderAvCerts(); return; }
-    showToast('Certificado retirado de tu registro.', 'info');
+    const reason=prompt(`¿Por qué solicitas excluir “${cert.video_title}” de tus créditos?`,'');
+    if (reason===null)return;
+    if (!reason.trim()) { showToast('Escribe un motivo para la solicitud.','warn'); return; }
+    btn.disabled = true; btn.textContent = 'Enviando…';
+    const { error } = await sb.rpc('creditos_request_exclusion',{p_registro_id:est.id,p_reason:reason.trim()});
+    if (error) { showToast('No se pudo enviar: ' + sbErrMsg(error), 'error'); renderAvCerts(); return; }
+    showToast('Solicitud de exclusión enviada para revisión administrativa.', 'info');
   } else if (accion === 'restaurar') {
     btn.disabled = true; btn.textContent = 'Agregando…';
     if (est?.id) {
-      const { error } = await sb.from('registros').update({ deleted_at: null }).eq('id', est.id);
-      if (error) { showToast('No se pudo agregar: ' + sbErrMsg(error), 'error'); renderAvCerts(); return; }
+      showToast('La restitución requiere resolución administrativa.','warn'); renderAvCerts(); return;
     } else {
       await importAvCert(certCode);
       return;
@@ -3344,51 +3337,39 @@ function promptMissingProfileFields({ needNombre, needTelefono, currentNombre })
   });
 }
 
-async function importAvCert(certCode) {
-  const cert = __AV_CERTS.find(c => c.certificate_code === certCode);
-  if (!cert) return;
-  const sb = getSupabaseClient(); if (!sb) return;
-  const user = __CACHED_SESSION?.user; if (!user) return;
-
-  let nombre = (__USER_PROFILE?.nombre || cert.recipient_name || '').trim();
-  let telefono = (__USER_PROFILE?.telefono || '').trim();
-  const colegiadoActivo = (__USER_PROFILE?.colegiado_activo === true || __USER_PROFILE?.colegiado_activo === 'Sí') ? 'Sí' : 'No';
-  const colegiadoNum = __USER_PROFILE?.colegiado_numero || '';
-
-  if (!colegiadoNum) {
-    showToast('No se pudo identificar tu número de colegiado. Recarga la página.', 'error');
-    renderAvCerts(); return;
-  }
-
-  // Pedir SOLO los campos que faltan (primera vez). Luego se guardan en el perfil.
-  const needNombre = !nombre;
-  const needTelefono = !telefono;
-  if (needNombre || needTelefono) {
-    const filled = await promptMissingProfileFields({ needNombre, needTelefono, currentNombre: nombre });
-    if (!filled) { renderAvCerts(); return; }
-    if (needNombre) nombre = filled.nombre;
-    if (needTelefono) telefono = filled.telefono;
-    const updates = {};
-    if (needNombre) updates.nombre = nombre;
-    if (needTelefono) updates.telefono = telefono;
-    const saveErr = await saveUserProfile(user.id, updates);
-    if (saveErr) { showToast('No se pudo guardar el perfil: ' + sbErrMsg(saveErr), 'error'); renderAvCerts(); return; }
-  }
-  const horas = Number(cert.video_duration) || 1;
-  const creditos = calcCreditos(horas);
-  const fecha = cert.issued_at ? cert.issued_at.slice(0, 10) : new Date().toISOString().slice(0, 10);
-  const payload = {
-    usuario_id: user.id, nombre, telefono,
-    colegiado_numero: colegiadoNum, colegiado_activo: colegiadoActivo,
-    actividad: cert.video_title, institucion: 'CAEDUC - Aula Virtual CPG',
-    tipo: 'Teórica', fecha, horas, creditos,
-    observaciones: 'Importado desde Aula Virtual CPG',
-    hash: cert.certificate_code,
-    archivo_url: null, archivo_mime: null,
-  };
-  const { error } = await sb.from('registros').insert(payload);
-  if (error) { showToast('Error al importar: ' + sbErrMsg(error), 'error'); renderAvCerts(); return; }
-  showToast('Certificado agregado a tu registro.', 'info');
-  await loadAndRender();
-  await refreshAvEstado(__AV_CERTS, colegiadoNum, user.id);
+async function importAvCert() {
+  showToast('CAEDUC revisa los certificados que aún no cuentan con evidencia suficiente.', 'info');
+  await loadAulaVirtualCerts();
 }
+
+function bindAttestation(formId, rpc, makePayload, success) {
+  document.getElementById(formId)?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const status = form.querySelector('[role="status"]');
+    const button = form.querySelector('button[type="submit"]');
+    const sb = getSupabaseClient();
+    if (!sb) { status.textContent = 'No se pudo conectar al servicio.'; return; }
+    button.disabled = true;
+    status.textContent = 'Guardando…';
+    try {
+      const { error } = await sb.rpc(rpc, makePayload(new FormData(form)));
+      status.textContent = error ? 'No se pudo guardar. Comprueba los datos y tu acceso.' : success;
+      if (!error) form.reset();
+    } catch {
+      status.textContent = 'No se pudo conectar al servicio.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+bindAttestation('identityAttestation', 'creditos_vincular_identidad', (fields) => ({
+  p_email: fields.get('email'), p_numero: fields.get('numero'), p_nombre: fields.get('nombre'),
+  p_activo: fields.get('activo') === 'true', p_evidencia: fields.get('evidencia'),
+}), 'Identidad vinculada y registrada en auditoría.');
+
+bindAttestation('aulaAttestation', 'creditos_aula_resolver', (fields) => ({
+  p_code: fields.get('code'), p_date: fields.get('date'), p_hours: Number(fields.get('hours')),
+  p_evidence: fields.get('evidence'),
+}), 'Actividad acreditada con respaldo institucional.');

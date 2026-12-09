@@ -1,0 +1,143 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const member = '11111111-1111-4111-8111-111111111111';
+const other = '22222222-2222-4222-8222-222222222222';
+const admin = '33333333-3333-4333-8333-333333333333';
+const attachment = `${member}/fixture.pdf`;
+const sqlRoot = new URL('../supabase/sql/', import.meta.url);
+let db;
+
+async function as(role, uid = '') {
+  await db.exec('reset role');
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [uid]);
+  await db.exec(`set role ${role}`);
+}
+
+async function fixtureRecord(uid, date, hours, credits, hash) {
+  return (await db.query(`insert into public.registros
+    (usuario_id,nombre,telefono,colegiado_numero,colegiado_activo,actividad,institucion,tipo,fecha,horas,creditos,hash)
+    values ($1,'Perfil ficticio','','999991','Sí','Actividad ficticia','Entidad ficticia','Teórica',$2,$3,$4,$5)
+    returning id,correlativo`, [uid, date, hours, credits, hash])).rows[0];
+}
+
+before(async () => {
+  db = new PGlite();
+  await db.exec(await readFile(new URL('./fixtures/baseline.sql', import.meta.url), 'utf8'));
+  const files = await readdir(sqlRoot);
+  await db.exec(await readFile(new URL('2026-11-11_certificados_aula_automaticos.sql', sqlRoot), 'utf8'));
+  // Core contracts precede integration consumers. Instrument only a fresh, synthetic Postgres.
+  const additions = files.filter((name) => name.startsWith('2026-12-09_'));
+  const order = (name) => name.includes('revisiones') ? 0 : name.includes('constancias') ? 2 : 1;
+  for (const name of additions.sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
+    await db.exec(await readFile(new URL(name, sqlRoot), 'utf8'));
+  }
+  await db.query(`insert into auth.users(id,email,email_confirmed_at) values
+    ($1,'uno@example.test',now()),($2,'dos@example.test',now()),($3,'admin@example.test',now())`, [member, other, admin]);
+  await db.query(`insert into public.perfiles(user_id,nombre,telefono,colegiado_numero,colegiado_activo,is_admin) values
+    ($1,'Uno Ficticio','','999991',true,false),($2,'Dos Ficticio','','999992',true,false),($3,'Admin Ficticio','','999993',true,true)`, [member, other, admin]);
+  await db.exec("update public.perfiles set identity_verified_at=now(),identity_source='fixture',identity_number=colegiado_numero");
+  await db.query("insert into storage.objects(bucket_id,name,owner_id) values('comprobantes',$1,$2)", [attachment, member]);
+});
+
+after(async () => { await db?.close(); });
+
+test('registra una solicitud pendiente, impide aprobar como colegiado y acredita después de revisión', async () => {
+  await as('authenticated', member);
+  const payload = { actividad: 'Taller sintético', institucion: 'Entidad ficticia', tipo: 'Teórica', fecha: '2024-12-31', horas: 16, archivo_url: attachment, archivo_mime: 'application/pdf' };
+  const id = (await db.query('select public.creditos_submit_manual($1::jsonb) as id', [JSON.stringify(payload)])).rows[0].id;
+  assert.ok(id);
+  await assert.rejects(db.query('select public.creditos_submit_manual($1::jsonb)', [JSON.stringify(payload)]), /solicitud activa/);
+  assert.equal((await db.query('select * from public.creditos_totales_por_anio(2024)')).rows.length, 0);
+  await assert.rejects(db.query("select public.creditos_review_submission($1,'approved','Revisión sintética')", [id]), /admin|permiso/i);
+  await as('authenticated', admin);
+  await db.query("select public.creditos_review_submission($1,'approved','Revisión sintética')", [id]);
+  await as('authenticated', member);
+  const [result] = (await db.query('select * from public.creditos_totales_por_anio(2024)')).rows;
+  assert.equal(Number(result.horas), 16);
+  assert.equal(Number(result.creditos), 1);
+  await as('authenticated', other);
+  assert.equal((await db.query('select * from public.creditos_totales_por_anio(2024)')).rows.length, 0);
+});
+
+test('una constancia de un año anterior congela los totales, limita datos públicos y admite revocación', async () => {
+  await as('postgres');
+  const eligible = await fixtureRecord(member, '2025-01-01', 32, 2, 'synthetic-manual-2025');
+  await fixtureRecord(member, '2026-01-01', 64, 4, 'synthetic-manual-2026');
+  await fixtureRecord(other, '2025-01-01', 80, 5, 'synthetic-other-2025');
+  await as('authenticated', member);
+  const { snapshot } = (await db.query('select public.creditos_constancia_anual_emitir(2025) as snapshot')).rows[0];
+  assert.equal(snapshot.anio_academico, 2025);
+  assert.equal(snapshot.horas, 32);
+  assert.equal(snapshot.creditos, 2);
+  await assert.rejects(db.query('select public.creditos_constancia_anual_emitir(2025)'));
+  await as('postgres');
+  await db.query('update public.registros set horas=48,creditos=3 where id=$1', [eligible.id]);
+  await as('anon');
+  const [verified] = (await db.query('select * from public.verificar_constancia_anual($1)', [snapshot.token])).rows;
+  assert.equal(verified.estado, 'Vigente');
+  assert.equal(Number(verified.horas), 32);
+  assert.equal('nombre' in verified, false);
+  assert.equal('colegiado_numero' in verified, false);
+  const [legacy] = (await db.query('select * from public.verify_constancia($1,$2)', [eligible.correlativo, 'synthetic-manual-2025'])).rows;
+  assert.equal(legacy.nombre, null);
+  await as('authenticated', other);
+  assert.equal((await db.query('select * from public.creditos_constancias_anuales_mias()')).rows.length, 0);
+  await assert.rejects(db.query("select public.creditos_constancia_anual_revocar($1,'Revisión sintética')", [snapshot.token]));
+  await as('authenticated', admin);
+  await db.query("select public.creditos_constancia_anual_revocar($1,'Revisión sintética')", [snapshot.token]);
+  await as('anon');
+  assert.equal((await db.query('select estado from public.verificar_constancia_anual($1)', [snapshot.token])).rows[0].estado, 'Revocada');
+});
+
+test('un certificado sin fecha académica queda en revisión sin acreditar horas', async () => {
+  await as('postgres');
+  await db.exec(`insert into aulacaeduc.cpg_certificates
+    (certificate_code,collegiate_number,status,video_id,video_title,video_duration,issued_at,cert_type)
+    values ('SYNTH-MISSING-DATE','999991','ACTIVO',156,'Curso ficticio','16',now(),'course')`);
+  const sql = "select review_status from public.creditos_aula_revision where certificate_code='SYNTH-MISSING-DATE'";
+  assert.equal((await db.query(sql)).rows[0].review_status, 'pending');
+  await as('authenticated', member);
+  await db.query('select public.creditos_sincronizar_aula()');
+  await db.query('select public.creditos_sincronizar_aula()');
+  await as('postgres');
+  assert.equal((await db.query(sql)).rows.length, 1);
+  assert.equal((await db.query("select id from public.registros where hash='SYNTH-MISSING-DATE'")).rows.length, 0);
+});
+
+test('los cambios de identidad y acreditación requieren autorización institucional', async () => {
+  await as('authenticated', member);
+  await assert.rejects(db.query('update public.perfiles set is_admin=true where user_id=$1', [member]), /permission denied/);
+  await assert.rejects(db.query('update public.registros set review_status=\'approved\''), /permission denied/);
+  await assert.rejects(db.query("select public.creditos_vincular_identidad('uno@example.test','999991','Uno Ficticio',true,'Referencia sintética')"), /superadmin/);
+  await as('authenticated', admin);
+  await db.query("select public.creditos_vincular_identidad('uno@example.test','999991','Uno Ficticio',true,'Referencia sintética')");
+  const [{ id }] = (await db.query("select public.creditos_aula_resolver('SYNTH-MISSING-DATE','2025-03-01',16,'Acta sintética 001') as id")).rows;
+  await as('authenticated', member);
+  const [{ requested }] = (await db.query("select public.creditos_request_exclusion($1,'Solicitud sintética de exclusión') as requested", [id])).rows;
+  await as('authenticated', admin);
+  await db.query("select public.creditos_resolve_exclusion($1,'approved','Resolución sintética')", [requested]);
+  await as('authenticated', member);
+  assert.equal((await db.query('select id from public.creditos_registros_elegibles where id=$1', [id])).rows.length, 0);
+  await as('authenticated', admin);
+  await db.query("select public.creditos_resolve_exclusion($1,'restored','Restitución sintética')", [requested]);
+  await as('authenticated', member);
+  assert.equal((await db.query('select id from public.creditos_registros_elegibles where id=$1', [id])).rows.length, 1);
+});
+
+test('Aula acredita evidencia completa solo cuando los clientes carecen de escritura en el origen', async () => {
+  await as('postgres');
+  const addCert = `insert into aulacaeduc.cpg_certificates
+    (certificate_code,collegiate_number,status,video_id,video_title,cert_type,cert_data)
+    values ($1,'999991','ACTIVO',157,'Curso con evidencia ficticia','course','{"completionDate":"2025-12-31T21:00:00-06:00","totalHours":16,"creditEligible":true}')`;
+  await db.exec('grant insert, update on aulacaeduc.cpg_certificates to authenticated');
+  await db.query(addCert, ['SYNTH-CLIENT-WRITABLE']);
+  assert.equal((await db.query("select review_status from public.creditos_aula_revision where certificate_code='SYNTH-CLIENT-WRITABLE'")).rows[0].review_status, 'pending');
+  await db.exec('revoke insert, update on aulacaeduc.cpg_certificates from authenticated');
+  await db.query(addCert, ['SYNTH-TRUSTED']);
+  const records = await db.query("select fecha::text,creditos from public.registros where hash='SYNTH-TRUSTED'");
+  assert.equal(records.rows[0].fecha, '2025-12-31');
+  assert.equal(Number(records.rows[0].creditos), 1);
+});

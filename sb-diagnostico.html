@@ -27,10 +27,6 @@
       r = await sb.from('registros').select('deleted_at').limit(1);
       log(r.error ? 'ERROR: '+r.error.message : 'OK (columna existe)');
 
-      log('\n== Probar RPC next_correlativo ==');
-      r = await sb.rpc('next_correlativo');
-      log(r.error ? 'ERROR: '+r.error.message : 'OK (funciona)');
-
       log('\n== Probar RPC verify_constancia ==');
       r = await sb.rpc('verify_constancia', { c: 'NOEXISTE', h: 'X' });
       log(r.error ? 'ERROR: '+r.error.message : 'OK (existe, retorno '+(r.data?.length||0)+' filas)');
