@@ -106,7 +106,7 @@ function showToast(msg, type="info") {
   const el = document.getElementById('toast');
   if (!el) { alert(msg); return; }
   el.textContent = msg;
-  el.style.borderColor = type==="error"?"#f43f5e": type==="warn"?"#f59e0b":"#243055";
+  el.style.borderColor = type==="error"?"var(--err)": type==="warn"?"var(--warn)":"var(--border)";
   el.classList.add('show');
   setTimeout(() => el.classList.remove('show'), 3200);
 }
@@ -146,10 +146,10 @@ function updateReglamentoStatus() {
   const box = document.getElementById('cfgReglamentoActual');
   if (!box) return;
   if (__APP_CONFIG.reglamento_path) {
-    box.innerHTML = `<span style="color:#4ade80">✅ Documento cargado:</span> <code style="font-size:12px">${sanitize(__APP_CONFIG.reglamento_path)}</code>`;
+    box.innerHTML = `<span style="color:var(--ok)">✅ Documento cargado:</span> <code style="font-size:12px">${sanitize(__APP_CONFIG.reglamento_path)}</code>`;
     box.className = 'colegiado-info status-activo';
   } else {
-    box.innerHTML = '<span style="color:#fca5a5">⚠️ No hay documento cargado aún.</span>';
+    box.innerHTML = '<span style="color:var(--err)">⚠️ No hay documento cargado aún.</span>';
     box.className = 'colegiado-info status-inactivo';
   }
 }
@@ -489,11 +489,11 @@ const aulaVirtualNavBtn = document.getElementById('aulaVirtualNavBtn');
 function updateAuthButton(isLoggedIn) {
   if (!authBtn) return;
   if (isLoggedIn) {
-    authBtn.innerHTML = '<span class="nav-icon">👤</span> Mi sesión';
+    authBtn.textContent = 'Mi sesión';
     authBtn.classList.add('session-active-btn');
     authBtn.classList.remove('primary-nav');
   } else {
-    authBtn.innerHTML = '<span class="nav-icon">🔐</span> Iniciar sesión';
+    authBtn.textContent = 'Iniciar sesión';
     authBtn.classList.remove('session-active-btn');
     authBtn.classList.add('primary-nav');
   }
@@ -941,7 +941,7 @@ function aplicarResultadoVerificacion(numero, data, fromCache) {
   const nombreEl = document.getElementById('nombre');
   const estatus = (data.estatus || '').toUpperCase();
   const isActivo = estatus === 'ACTIVO';
-  if (activoEl) { activoEl.value = isActivo ? 'Sí' : 'No'; activoEl.style.color = isActivo ? '#4ade80' : '#fca5a5'; }
+  if (activoEl) { activoEl.value = isActivo ? 'Sí' : 'No'; activoEl.style.color = isActivo ? 'var(--ok)' : 'var(--err)'; }
   if (colegiadoActivoHidden) colegiadoActivoHidden.value = isActivo ? 'Sí' : 'No';
   __COLEGIADO_VERIFIED = true;
   if (data.nombre && nombreEl) nombreEl.value = data.nombre;
@@ -958,7 +958,7 @@ function aplicarResultadoVerificacion(numero, data, fromCache) {
   if ((data.estado_cpg || '').toUpperCase() === 'EXENTO') html += `<div class="info-row"><span class="info-label">Estado en el CPG:</span><span class="info-value">Exento</span></div>`;
   if (data.fecha_colegiacion) html += `<div class="info-row"><span class="info-label">Fecha colegiación:</span><span class="info-value">${sanitize(data.fecha_colegiacion)}</span></div>`;
   if (data.ultimo_pago) html += `<div class="info-row"><span class="info-label">Último pago:</span><span class="info-value">${sanitize(data.ultimo_pago)}</span></div>`;
-  if (!isActivo) html += `<p style="margin:10px 0 0;color:#fca5a5;font-size:13px">⚠️ Tu estatus aparece como <strong>INACTIVO</strong> en la base del Colegio. Si crees que es un error, contacta al CPG.</p>`;
+  if (!isActivo) html += `<p style="margin:10px 0 0;color:var(--err);font-size:13px">⚠️ Tu estatus aparece como <strong>INACTIVO</strong> en la base del Colegio. Si crees que es un error, contacta al CPG.</p>`;
   if (colegiadoInfoContent) colegiadoInfoContent.innerHTML = html;
 }
 
@@ -1169,7 +1169,7 @@ authVerificarBtn?.addEventListener('click', async () => {
           <strong>No. ${GUEST_COLEGIADO} — Acceso de prueba</strong>
           <span class="status-badge activo">ACTIVO</span>
         </div>
-        <p style="margin:6px 0 0;font-size:12px;color:#94a3b8">Este número no requiere verificación con el CPG.</p>`;
+        <p style="margin:6px 0 0;font-size:12px;color:var(--muted)">Este número no requiere verificación con el CPG.</p>`;
     }
     const guestDiv = document.getElementById('authGuestNameDiv');
     if (guestDiv) guestDiv.style.display = '';
@@ -1201,7 +1201,7 @@ authVerificarBtn?.addEventListener('click', async () => {
           <span class="status-badge ${isActivo ? 'activo' : 'inactivo'}">${estatus}</span>
         </div>
         ${data.nombre ? `<div class="info-row"><span class="info-label">Nombre:</span><span class="info-value">${sanitize(data.nombre)}</span></div>` : ''}
-        ${!isActivo ? '<p style="margin:8px 0 0;color:#fca5a5;font-size:12px">⚠️ Estatus INACTIVO. Puedes continuar, pero verifica tu situación con el CPG.</p>' : ''}`;
+        ${!isActivo ? '<p style="margin:8px 0 0;color:var(--err);font-size:12px">⚠️ Estatus INACTIVO. Puedes continuar, pero verifica tu situación con el CPG.</p>' : ''}`;
     }
     if (authProceedBtn) authProceedBtn.style.display = '';
   } catch {
@@ -3075,7 +3075,7 @@ document.getElementById('setupVerificarBtn')?.addEventListener('click', async ()
           <span class="status-badge ${isActivo ? 'activo' : 'inactivo'}">${estatus}</span>
         </div>
         ${data.nombre ? `<div class="info-row"><span class="info-label">Nombre:</span><span class="info-value">${sanitize(data.nombre)}</span></div>` : ''}
-        ${!isActivo ? '<p style="margin:10px 0 0;color:#fca5a5;font-size:13px">⚠️ Tu estatus aparece como INACTIVO. Puedes continuar, pero verifica con el CPG.</p>' : ''}`;
+        ${!isActivo ? '<p style="margin:10px 0 0;color:var(--err);font-size:13px">⚠️ Tu estatus aparece como INACTIVO. Puedes continuar, pero verifica con el CPG.</p>' : ''}`;
     }
     const setupNombre = document.getElementById('setupNombre');
     if (setupNombre && data.nombre) setupNombre.value = data.nombre;

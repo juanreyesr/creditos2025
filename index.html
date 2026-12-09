@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="color-scheme" content="light" />
   <title>Registro de Créditos Académicos — CPG</title>
   <style>.modal{display:none}</style>
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=visual-1" />
   <link rel="icon" href="data:,">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
@@ -20,27 +20,27 @@
     window.SB_URL = window.SB_URL || "https://ilyospunwucdojrnfgti.supabase.co";
     window.SB_KEY = window.SB_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlseW9zcHVud3VjZG9qcm5mZ3RpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTg4Mjk5NzYsImV4cCI6MjA3NDQwNTk3Nn0.gernmW9y1zuvjPCOFo2ie2_2xFIIRKeZWybft7eeoD4";
   </script>
-  <script src="./script.js?v=32" defer></script>
+  <script src="./script.js?v=visual-1" defer></script>
 </head>
 <body>
   <noscript><div style="background:#fee2e2;color:#991b1b;padding:12px;text-align:center">Esta aplicación requiere JavaScript habilitado.</div></noscript>
 
   <header class="topbar">
     <div class="brand">
-      <img src="./assets/Logo-cpg.png" alt="Colegio de Psicólogos de Guatemala" class="logo-img" />
+      <img src="./assets/cpg-identidad-oficial.png" alt="Colegio de Psicólogos de Guatemala" class="logo-img" width="561" height="207" />
       <h1>Registro de Créditos Académicos</h1>
     </div>
     <nav class="top-actions" id="mainNav" style="display:none">
       <button class="btn nav-btn" id="guiaBtn" type="button">
-        <span class="nav-icon">📖</span> Guía de uso
+        Guía de uso
       </button>
       <button class="btn nav-btn" id="reglamentoBtn" type="button">
-        <span class="nav-icon">📄</span> Reglamento CAEDUC
+        Reglamento CAEDUC
       </button>
       <a class="btn nav-btn" href="./verificar.html">
-        <span class="nav-icon">🔍</span> Verificar constancia
+        Verificar constancia
       </a>
-      <button class="btn nav-btn" id="aulaVirtualNavBtn" type="button" style="display:none;border-color:#3b82f6;color:#3b82f6" title="Ir al Aula Virtual CPG (sesión compartida)">
+      <button class="btn nav-btn" id="aulaVirtualNavBtn" type="button" style="display:none" title="Ir al Aula Virtual CPG (sesión compartida)">
         <span class="nav-icon">🎓</span> Aula Virtual
       </button>
       <div class="profile-nav-badge" id="profileNavBadge" style="display:none">
@@ -50,15 +50,15 @@
           <span class="pnb-colegiado" id="profileNavColegiado"></span>
         </div>
       </div>
-      <button class="btn nav-btn" id="enterAdminBtn" type="button" style="display:none;border-color:#f59e0b;color:#f59e0b" title="Entrar al panel de administración">
+      <button class="btn nav-btn" id="enterAdminBtn" type="button" style="display:none" title="Entrar al panel de administración">
         <span class="nav-icon">🛡️</span> Admin
       </button>
-      <button class="btn nav-btn" id="resumeAdminBtn" type="button" style="display:none;border-color:#f59e0b;color:#f59e0b" title="Volver al panel de administración">
+      <button class="btn nav-btn" id="resumeAdminBtn" type="button" style="display:none" title="Volver al panel de administración">
         <span class="nav-icon">🛡️</span> Panel admin
       </button>
       <button class="admin-hidden-button" id="openAdminBtn" title="Abrir panel administrador" type="button">●</button>
       <button class="btn nav-btn primary-nav" id="authBtn" type="button">
-        <span class="nav-icon">🔐</span> Iniciar sesión
+        Iniciar sesión
       </button>
     </nav>
   </header>
@@ -66,17 +66,14 @@
   <main class="container">
 
     <!-- Sección: requiere login -->
-    <section class="card login-required-card" id="loginRequiredSection" style="display:none">
+    <section class="card login-required-card" id="loginRequiredSection" style="display:none" aria-labelledby="accessTitle">
       <div class="login-required-content">
-        <div class="login-required-icon">🔒</div>
-        <h2>Inicia sesión para continuar</h2>
-        <p>Para registrar actividades científico-académicas y gestionar tus créditos, necesitas una cuenta activa.</p>
+        <p class="eyebrow">Comisión de Acreditación y Educación Continua</p>
+        <h2 id="accessTitle">Accede a tus créditos académicos</h2>
+        <p>Registra tus actividades, consulta tu historial y genera constancias de créditos académicos.</p>
         <div class="login-required-actions">
-          <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
-            <button class="btn primary large-btn" id="loginRequiredBtn" type="button">Iniciar sesión</button>
-            <button class="btn large-btn" id="signupRequiredBtn" type="button" style="border-color:var(--primary);color:var(--primary)">Crear cuenta</button>
-          </div>
-          <p class="muted" style="margin-top:12px">Crea tu cuenta en segundos para comenzar a registrar tus créditos.</p>
+          <button class="btn primary large-btn" id="loginRequiredBtn" type="button">Iniciar sesión</button>
+          <button class="btn large-btn" id="signupRequiredBtn" type="button">Crear cuenta</button>
         </div>
       </div>
     </section>
@@ -270,7 +267,7 @@
           <h2>Panel de Administración</h2>
           <span class="admin-mode-badge" id="adminModeBadge">Admin del aula</span>
         </div>
-        <button class="btn nav-btn" id="exitAdminBtn" type="button" style="border-color:#ef4444;color:#ef4444" title="Termina la sesión administrativa (no cierra tu sesión de usuario)">
+        <button class="btn nav-btn warn" id="exitAdminBtn" type="button" title="Termina la sesión administrativa (no cierra tu sesión de usuario)">
           <span class="nav-icon">🚪</span> Cerrar sesión administrativa
         </button>
       </div>
@@ -544,18 +541,18 @@
 
       <!-- PASO 2: Autenticación -->
       <div id="authStep2" style="display:none;padding:16px 20px">
-        <div id="authVerifiedBanner" style="background:rgba(34,197,94,0.08);border:1px solid #22c55e;border-radius:8px;padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px">
-          <span style="color:#22c55e;font-size:18px;line-height:1">✓</span>
+        <div id="authVerifiedBanner" class="auth-verified-banner">
+          <span aria-hidden="true">✓</span>
           <div>
-            <div id="authVerifiedName" style="font-weight:600;font-size:14px;color:#22c55e"></div>
-            <div id="authVerifiedStatus" style="font-size:12px;color:#94a3b8;margin-top:2px"></div>
+            <div id="authVerifiedName"></div>
+            <div id="authVerifiedStatus" class="muted"></div>
           </div>
         </div>
 
         <!-- Formulario de login/registro -->
         <div id="authLoginForm">
           <div style="margin-bottom:14px">
-            <button id="doGoogleLogin" type="button" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 16px;border:1.5px solid #4285f4;border-radius:6px;background:transparent;color:#4285f4;font-weight:600;font-size:15px;cursor:pointer">
+            <button id="doGoogleLogin" class="btn provider-button" type="button">
               <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.18 1.48-4.97 2.36-8.16 2.36-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
               Continuar con Google
             </button>
@@ -579,9 +576,9 @@
         <!-- Estado: correo de confirmación enviado / no confirmado -->
         <div id="authSignupSent" style="display:none;text-align:center;padding:8px 0">
           <div style="width:56px;height:56px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.4);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:26px">📧</div>
-          <h3 style="color:#fff;font-weight:700;margin:0 0 8px;font-size:16px">Revisa tu correo</h3>
+          <h3 style="margin:0 0 8px;font-size:16px">Revisa tu correo</h3>
           <p class="muted" style="margin:0 0 4px;font-size:13px">Enviamos un enlace de confirmación a:</p>
-          <p id="authSignupEmail" style="color:#93c5fd;font-family:monospace;font-size:13px;margin:0 0 12px;word-break:break-all"></p>
+          <p id="authSignupEmail" style="color:var(--institution);font-family:monospace;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere"></p>
           <p class="muted" style="font-size:12px;margin:0 0 2px">Haz clic en el enlace para activar tu cuenta.</p>
           <p class="muted" style="font-size:12px;margin:0 0 18px">Si no lo ves, revisa la carpeta de spam.</p>
           <button class="btn primary" id="authResendBtn" type="button" style="width:100%;margin-bottom:10px">Reenviar correo de confirmación</button>
@@ -593,14 +590,14 @@
   </div>
 
   <!-- MODAL DE ENTRADA (obligatorio cada visita) -->
-  <div class="modal" id="entryModal" aria-hidden="true" role="dialog">
+  <div class="modal" id="entryModal" aria-hidden="true" aria-labelledby="entryTitle" role="dialog">
     <div class="modal-content modal-entry-content" role="document">
       <div class="entry-modal-body">
         <div class="entry-logo-wrap">
-          <img src="./assets/Logo-cpg.png" alt="CPG" class="entry-logo" />
+          <img src="./assets/cpg-identidad-oficial.png" alt="Colegio de Psicólogos de Guatemala" class="entry-logo" width="561" height="207" />
         </div>
-        <h2 class="entry-title">Bienvenido al Registro de Créditos Académicos</h2>
-        <p class="entry-subtitle">Colegio de Psicólogos de Guatemala</p>
+        <h2 class="entry-title" id="entryTitle">Registro de Créditos Académicos</h2>
+        <p class="entry-subtitle">Condiciones de uso</p>
         <div class="entry-info">
           <p><strong>Para registrar constancias o gestionar las que ya tienes</strong>, debes crear una cuenta o iniciar sesión con tu usuario existente.</p>
           <p>Al continuar, aceptas que tus datos se almacenarán para generar correlativos y emitir constancias conforme al Art. 16 (1 crédito = 16 horas).</p>
