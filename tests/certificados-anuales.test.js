@@ -2,11 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Certs = require('../certificados-anuales.js');
 
-test('vigencia suma tres meses y ajusta fines de mes', () => {
-  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2025-01-31')), '2025-04-30');
-  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2024-11-30')), '2025-02-28');
-  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2024-02-29')), '2024-05-29');
-  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2024-08-31')), '2024-11-30');
+test('vigencia suma un año calendario y ajusta el 29 de febrero', () => {
+  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2025-01-31')), '2026-01-31');
+  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2024-02-29')), '2025-02-28');
+  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2027-02-28')), '2028-02-28');
+  assert.equal(Certs.isoDate(Certs.addCalendarMonths('2025-12-31')), '2026-12-31');
 });
 
 test('estado prioriza revocación y vence después de la fecha de cierre', () => {

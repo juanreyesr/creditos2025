@@ -72,12 +72,16 @@ test('una constancia de un año anterior congela los totales, limita datos públ
   assert.equal(snapshot.anio_academico, 2025);
   assert.equal(snapshot.horas, 32);
   assert.equal(snapshot.creditos, 2);
+  const [calendar] = (await db.query("select ($1::date + interval '1 year')::date::text as anniv, ($2::date + interval '1 year')::date::text as leap", [snapshot.emitida, '2024-02-29'])).rows;
+  assert.equal(snapshot.vence, calendar.anniv);
+  assert.equal(calendar.leap, '2025-02-28');
   await assert.rejects(db.query('select public.creditos_constancia_anual_emitir(2025)'));
   await as('postgres');
   await db.query('update public.registros set horas=48,creditos=3 where id=$1', [eligible.id]);
   await as('anon');
-  const [verified] = (await db.query('select * from public.verificar_constancia_anual($1)', [snapshot.token])).rows;
+  const [verified] = (await db.query('select *, vence::text as vence_iso from public.verificar_constancia_anual($1)', [snapshot.token])).rows;
   assert.equal(verified.estado, 'Vigente');
+  assert.equal(verified.vence_iso, snapshot.vence);
   assert.equal(Number(verified.horas), 32);
   assert.equal('nombre' in verified, false);
   assert.equal('colegiado_numero' in verified, false);
@@ -140,4 +144,17 @@ test('Aula acredita evidencia completa solo cuando los clientes carecen de escri
   const records = await db.query("select fecha::text,creditos from public.registros where hash='SYNTH-TRUSTED'");
   assert.equal(records.rows[0].fecha, '2025-12-31');
   assert.equal(Number(records.rows[0].creditos), 1);
+});
+
+test('la verificación conserva el vencimiento registrado de una constancia anterior', async () => {
+  await as('postgres');
+  const token = '44444444-4444-4444-8444-444444444444';
+  await db.query(`insert into private.creditos_constancias_anuales
+    (token,numero,usuario_id,anio_academico,emitida,vence,snapshot)
+    values ($1,'SYNTH-PREVIA',$2,2023,'2024-01-05','2024-04-05',
+      '{"periodo_inicio":"2023-01-01","periodo_fin":"2023-12-31","horas":16,"creditos":1}')`, [token, member]);
+  await as('anon');
+  const [verified] = (await db.query('select vence::text as vence, estado from public.verificar_constancia_anual($1)', [token])).rows;
+  assert.equal(verified.vence, '2024-04-05');
+  assert.equal(verified.estado, 'Vencida');
 });

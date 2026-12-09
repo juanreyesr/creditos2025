@@ -108,10 +108,8 @@ begin
        and (now() at time zone 'America/Guatemala')::date <= c.vence
   ) then raise exception 'An unexpired certificate already exists for year %', p_year; end if;
 
-  -- Add 3 calendar months in Guatemala, clamping to the last day of the target month.
-  v_vence := (date_trunc('month', v_emitida::timestamp) + interval '3 months'
-              + (least(extract(day from v_emitida)::integer,
-                       extract(day from (date_trunc('month', v_emitida::timestamp) + interval '4 months' - interval '1 day'))::integer) - 1) * interval '1 day')::date;
+  -- Add one civil year. PostgreSQL clamps leap day to February 28 when needed.
+  v_vence := (v_emitida + interval '1 year')::date;
   v_numero := 'CPG-CA-' || p_year::text || '-' ||
     case when length(nextval('private.creditos_constancia_anual_seq')::text) < 6
       then lpad(currval('private.creditos_constancia_anual_seq')::text, 6, '0')

@@ -15,7 +15,7 @@
     verify: 'verificar_constancia_anual'
   });
 
-  function addCalendarMonths(dateValue, months = 3) {
+  function addCalendarMonths(dateValue, months = 12) {
     const d = dateValue instanceof Date ? new Date(dateValue) : new Date(`${dateValue}T12:00:00`);
     if (!Number.isFinite(d.getTime()) || !Number.isInteger(months)) throw new TypeError('Fecha o meses inválidos');
     const day = d.getDate();

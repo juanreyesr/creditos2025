@@ -22,7 +22,7 @@ Las pruebas de navegador usan Chromium (`CHROMIUM_PATH` permite especificar el b
 | --- | --- |
 | Captura de solicitud, revisión, permisos, histórico anual, constancia inmutable y revocación | PostgreSQL sintético |
 | Enlaces vencidos, recuperación, intercambio OAuth y navegación responsive | Chromium con Supabase simulado |
-| Tres meses calendario, cambio de año, año bisiesto y finales de mes | Pruebas automatizadas de constancias |
+| Vigencia de un año calendario, cambio de año y emisión el 29 de febrero | Pruebas automatizadas de constancias |
 | Confirmación por correo, Brevo, OAuth real, Aula en vivo, Storage institucional | Supabase de pruebas pendiente de conectar |
 | Recursos de firma y sello | Carga institucional privada pendiente |
 
