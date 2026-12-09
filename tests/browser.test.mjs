@@ -96,6 +96,63 @@ test('la página de entrada muestra acceso en pantallas de móvil, tableta y esc
   }
 });
 
+async function assertTextContrast(page, selectors) {
+  const checks = await page.evaluate((targets) => {
+    const rgba = (color) => color.match(/[\d.]+/g).map(Number);
+    const luminance = (components) => components.slice(0, 3).reduce((sum, value, index) => {
+      const srgb = value / 255;
+      const linear = srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      return sum + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+    return targets.flatMap((selector) => Array.from(document.querySelectorAll(selector), (element) => {
+      let current = element;
+      let effectiveBackground;
+      while (current && !effectiveBackground) {
+        const style = getComputedStyle(current);
+        if (style.backgroundImage !== 'none') throw new Error(`Fondo no uniforme para ${selector}`);
+        const channels = rgba(style.backgroundColor);
+        if ((channels[3] ?? 1) === 1) effectiveBackground = channels;
+        current = current.parentElement;
+      }
+      const text = getComputedStyle(element).color;
+      if ((rgba(text)[3] ?? 1) !== 1) throw new Error(`Texto con transparencia para ${selector}`);
+      const values = [luminance(rgba(text)), luminance(effectiveBackground)].sort((a, b) => b - a);
+      return { selector, ratio: (values[0] + 0.05) / (values[1] + 0.05), text };
+    }));
+  }, selectors);
+  assert.equal(checks.length >= selectors.length, true, 'cada selector debe tener un elemento');
+  for (const { selector, ratio } of checks) assert.ok(ratio >= 4.5, `${selector}: ${ratio.toFixed(2)}:1, se esperaba ≥ 4.5:1`);
+}
+
+test('lectura AA en bienvenida, navegación y formulario de acceso', async () => {
+  for (const width of [390, 1440]) {
+    const page = await pageForAuth({ width, height: 900 });
+    try {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.goto(`${origin}/index.html`);
+      await page.locator('#entryAccept').waitFor();
+      await assertTextContrast(page, ['#entryTitle', '.entry-subtitle', '.entry-info p', '#entryAccept']);
+      if (process.env.CREDITOS_SCREENSHOT_DIR) {
+        await page.screenshot({ path: `${process.env.CREDITOS_SCREENSHOT_DIR}/bienvenida-${width}.png`, animations: 'disabled' });
+      }
+      await page.locator('#entryAccept').click();
+      await page.locator('#loginRequiredBtn').waitFor();
+      await assertTextContrast(page, ['.brand h1', '#guiaBtn', '#reglamentoBtn', 'a[href="./verificar.html"]', '#authBtn', '#accessTitle', '.login-required-content p', '#loginRequiredBtn', '#signupRequiredBtn']);
+      if (process.env.CREDITOS_SCREENSHOT_DIR) {
+        await page.screenshot({ path: `${process.env.CREDITOS_SCREENSHOT_DIR}/acceso-${width}.png`, animations: 'disabled' });
+      }
+      await page.locator('#guiaBtn').hover();
+      await assertTextContrast(page, ['#guiaBtn']);
+      await page.locator('#loginRequiredBtn').focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await page.locator('#signupRequiredBtn').evaluate((el) => getComputedStyle(el).outlineStyle), 'solid');
+      await page.locator('#loginRequiredBtn').click();
+      await page.locator('#authColegiadoNum').waitFor();
+      await assertTextContrast(page, ['#authModalTitle', '#authStep1 > p', '#authColegiadoNum', '#authVerificarBtn']);
+    } finally { await page.close(); }
+  }
+});
+
 test('el enlace QR anual presenta el año certificado y distingue una constancia desconocida', async () => {
   const page = await pageForAuth();
   try {
