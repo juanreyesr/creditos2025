@@ -566,3 +566,61 @@ body.admin-mode #adminSection .admin-tab-panel{ flex:1; overflow:auto; padding:1
   #tablaRegistros td:last-child .btn,#aulavirtualSection .table .btn{padding:4px 8px;font-size:12px}
   .stats-bar{flex-wrap:wrap}
 }
+
+.header-tools { display: contents; }
+.topbar .tools-toggle { display: none; }
+
+@media (max-width: 950px) {
+  .member-dashboard .topbar {
+    position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px 10px;
+    padding: 8px 12px;
+  }
+  .member-dashboard .brand { grid-column: 1; grid-row: 1; gap: 8px; }
+  .member-dashboard .brand h1 { font-size: 0.95rem; }
+  .member-dashboard .logo-img { width: 68px; }
+  .member-dashboard .topbar .top-actions { display: contents !important; }
+  .member-dashboard .topbar .tools-toggle {
+    display: inline-flex;
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 44px;
+    padding: 5px 9px;
+    font-size: 0.85rem;
+  }
+  .member-dashboard .header-tools { display: none; }
+  .member-dashboard .tools-toggle[aria-expanded="true"] + .header-tools {
+    display: flex;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .member-dashboard .header-tools .nav-btn { min-height: 44px; padding: 5px 10px; font-size: 0.875rem; }
+  .member-dashboard .member-nav {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+    gap: 3px;
+    width: 100%;
+    overflow: visible;
+  }
+  .member-dashboard .member-nav-btn {
+    min-width: 0;
+    min-height: 44px;
+    justify-content: center;
+    white-space: normal;
+    line-height: 1.15;
+    padding: 4px;
+    font-size: 0.875rem;
+  }
+  .member-welcome h2, .section-heading h2 { font-size: 1.65rem; }
+  .member-welcome p.muted, .section-heading p.muted { font-size: 1.0625rem; line-height: 1.5; }
+  .metric-card span, .metric-card small { font-size: 0.9375rem; }
+  .metric-card strong { font-size: 1.875rem; }
+}

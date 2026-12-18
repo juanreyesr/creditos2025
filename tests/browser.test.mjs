@@ -190,3 +190,28 @@ test('el asistente valida cada etapa y muestra la fecha académica en la revisi�
     assert.match(review, /2025-12-31/);
   } finally { await page.close(); }
 });
+
+test('la navegación del colegiado cabe en móvil y conserva las herramientas secundarias', async () => {
+  const page = await pageForAuth({ width: 320, height: 750 }, true);
+  try {
+    await page.goto(`${origin}/index.html`);
+    await page.locator('#entryAccept').click();
+    const menu = page.locator('#memberNav');
+    await menu.waitFor({ state: 'visible' });
+    for (const width of [320, 390, 549, 768]) {
+      await page.setViewportSize({ width, height: 750 });
+      const buttons = menu.locator('button');
+      assert.deepEqual(await buttons.allTextContents(), ['Inicio', 'Mis créditos', 'Mis constancias', 'Nueva solicitud', 'Mis solicitudes']);
+      for (const button of await buttons.all()) {
+        const bounds = await button.boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
+      }
+    }
+    await page.locator('#toolsToggle').click();
+    assert.ok(await page.locator('#guiaBtn').isVisible());
+    await page.locator('#toolsToggle').click();
+    assert.equal(await page.locator('#guiaBtn').isVisible(), false);
+    await menu.getByText('Mis constancias').click();
+    assert.ok(await page.locator('#certificatesSection').isVisible());
+  } finally { await page.close(); }
+});

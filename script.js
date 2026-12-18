@@ -3458,3 +3458,9 @@ bindAttestation('aulaAttestation', 'creditos_aula_resolver', (fields) => ({
   p_code: fields.get('code'), p_date: fields.get('date'), p_hours: Number(fields.get('hours')),
   p_evidence: fields.get('evidence'),
 }), 'Actividad acreditada con respaldo institucional.');
+
+
+document.getElementById('toolsToggle')?.addEventListener('click', event => {
+  const button = event.currentTarget;
+  button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+});
