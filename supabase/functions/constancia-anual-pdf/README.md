@@ -10,14 +10,15 @@ Create a private Storage bucket (suggested name: `official-certificate-assets`) 
 - Approved CAEDUC seal, PNG or JPEG.
 - Authorized coordinator signature, PNG or JPEG.
 
-Set these function secrets outside source control:
+The CAEDUC production project defaults to the private `official-certificate-assets` bucket, with `logo-cpg.png`, `sello-caeduc.png`, and `firma-coordinador.png` at its root. Its default public verification origin is `https://caeducgt.org`. For other projects, or to override an approved production setting, configure these function variables:
 
 - `CERTIFICATE_ASSETS_BUCKET`
 - `CERTIFICATE_LOGO_PATH`
 - `CERTIFICATE_SEAL_PATH`
 - `CERTIFICATE_SIGNATURE_PATH`
 - `CERTIFICATE_PUBLIC_BASE_URL` (the stable production origin containing `verificar.html`)
-- Supabase function credentials: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+
+Supabase provides the function credentials via `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
 
 The Edge Function downloads assets with its service role and embeds them directly into the PDF. Do not create public object URLs or add the asset files to the app's public assets directory. Rotate the signing credential if it is ever exposed, and audit asset replacement through an administrator controlled path.
 

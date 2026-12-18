@@ -1,13 +1,19 @@
 // Produces the annual certificate server-side so official seal/signature files
 // never need public URLs or become direct browser downloads.
-// Required function secrets:
-//   SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
-//   CERTIFICATE_ASSETS_BUCKET (private bucket)
-//   CERTIFICATE_LOGO_PATH, CERTIFICATE_SEAL_PATH, CERTIFICATE_SIGNATURE_PATH
-//   CERTIFICATE_PUBLIC_BASE_URL (e.g. https://example.org)
+// Supabase provides the project URL and keys. Certificate settings default to
+// the verified CAEDUC bucket and origin only in the production project.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'npm:pdf-lib@1.17.1';
 import QRCode from 'npm:qrcode@1.5.4';
+
+const productionProject = 'ilyospunwucdojrnfgti.supabase.co';
+const productionSettings = {
+  CERTIFICATE_ASSETS_BUCKET: 'official-certificate-assets',
+  CERTIFICATE_LOGO_PATH: 'logo-cpg.png',
+  CERTIFICATE_SEAL_PATH: 'sello-caeduc.png',
+  CERTIFICATE_SIGNATURE_PATH: 'firma-coordinador.png',
+  CERTIFICATE_PUBLIC_BASE_URL: 'https://caeducgt.org',
+};
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -54,11 +60,15 @@ Deno.serve(async (req) => {
     if (!cert) return json(404, { error: 'Certificate not found' });
     if (cert.estado === 'Revocada') return json(410, { error: 'Revoked certificate cannot be downloaded' });
 
-    const bucket = Deno.env.get('CERTIFICATE_ASSETS_BUCKET') || '';
-    const logoPath = Deno.env.get('CERTIFICATE_LOGO_PATH') || '';
-    const sealPath = Deno.env.get('CERTIFICATE_SEAL_PATH') || '';
-    const signaturePath = Deno.env.get('CERTIFICATE_SIGNATURE_PATH') || '';
-    if (!bucket || !logoPath || !sealPath || !signaturePath) {
+    const usesProductionDefaults = new URL(url).host === productionProject;
+    const setting = (name: keyof typeof productionSettings) =>
+      Deno.env.get(name)?.trim() || (usesProductionDefaults ? productionSettings[name] : '');
+    const bucket = setting('CERTIFICATE_ASSETS_BUCKET');
+    const logoPath = setting('CERTIFICATE_LOGO_PATH');
+    const sealPath = setting('CERTIFICATE_SEAL_PATH');
+    const signaturePath = setting('CERTIFICATE_SIGNATURE_PATH');
+    const publicBase = setting('CERTIFICATE_PUBLIC_BASE_URL').replace(/\/$/, '');
+    if (!bucket || !logoPath || !sealPath || !signaturePath || !publicBase) {
       return json(503, { error: 'La emisión del PDF oficial requiere cargar el logotipo, sello y firma autorizados en el almacenamiento privado.' });
     }
     const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
@@ -113,8 +123,6 @@ Deno.serve(async (req) => {
     put(`Créditos reconocidos: ${text(cert.creditos)}`, 54, 414 - rowOffset, 12, bold, blue);
     put(`Emitida: ${text(cert.emitida)}`, 54, 371, 10);
     put(`Vence: ${text(cert.vence)}`, 54, 350, 10);
-    const publicBase = (Deno.env.get('CERTIFICATE_PUBLIC_BASE_URL') || '').replace(/\/$/, '');
-    if (!publicBase) return json(503, { error: 'Certificate verification URL is not configured.' });
     const verificationUrl = `${publicBase}/verificar.html?id=${encodeURIComponent(certificateId)}`;
     const qrPng = await QRCode.toBuffer(verificationUrl, { type: 'png', width: 240, margin: 1 });
     const qr = await pdf.embedPng(qrPng);
