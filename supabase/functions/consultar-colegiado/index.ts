@@ -93,11 +93,24 @@ function fromBase64url(value: string): Uint8Array {
 
 async function hmacKey(): Promise<CryptoKey | null> {
   const secret = Deno.env.get("CPG_LINK_PROOF_SECRET");
-  if (!secret || secret.length < 32) return null;
-  return await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+  const encoder = new TextEncoder();
+  const hmac = { name: "HMAC", hash: "SHA-256" };
+  if (secret) {
+    if (secret.length < 32) return null;
+    return await crypto.subtle.importKey("raw", encoder.encode(secret), hmac, false, ["sign", "verify"]);
+  }
+
+  const projectUrl = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!projectUrl || new URL(projectUrl).host !== "ilyospunwucdojrnfgti.supabase.co" || !serviceKey || serviceKey.length < 32) {
+    return null;
+  }
+  // Derive a separate signing key. The platform key is never used directly to sign a proof.
+  const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode(serviceKey), "HKDF", false, ["deriveKey"]);
+  return await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: encoder.encode(new URL(projectUrl).origin), info: encoder.encode("caeduc/creditos/link-proof/v1") },
+    keyMaterial,
+    hmac,
     false,
     ["sign", "verify"],
   );
