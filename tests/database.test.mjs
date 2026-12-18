@@ -6,6 +6,8 @@ import { PGlite } from '@electric-sql/pglite';
 const member = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const admin = '33333333-3333-4333-8333-333333333333';
+const existing = '55555555-5555-4555-8555-555555555555';
+const newcomer = '66666666-6666-4666-8666-666666666666';
 const attachment = `${member}/fixture.pdf`;
 const sqlRoot = new URL('../supabase/sql/', import.meta.url);
 let db;
@@ -28,6 +30,14 @@ before(async () => {
   await db.exec(await readFile(new URL('./fixtures/baseline.sql', import.meta.url), 'utf8'));
   const files = await readdir(sqlRoot);
   await db.exec(await readFile(new URL('2026-11-11_certificados_aula_automaticos.sql', sqlRoot), 'utf8'));
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'previo@example.test',now())", [existing]);
+  await db.query(`insert into public.perfiles(user_id,nombre,telefono,colegiado_numero,colegiado_activo)
+    values($1,'Colegiado previo','55555555','999995',true)`, [existing]);
+  await db.exec(`insert into aulacaeduc.cpg_certificates
+    (certificate_code,collegiate_number,status,video_id,video_title,video_duration,issued_at,cert_type) values
+    ('SYNTH-AULA-RECONOCIDO','999995','ACTIVO',200,'Curso histórico','32','2023-04-01T12:00:00Z','course'),
+    ('SYNTH-AULA-RETIRADO','999995','ACTIVO',201,'Curso retirado','32','2023-04-01T12:00:00Z','course');
+    update public.registros set deleted_at=now() where hash='SYNTH-AULA-RETIRADO'`);
   // Core contracts precede integration consumers. Instrument only a fresh, synthetic Postgres.
   const additions = files.filter((name) => name.startsWith('2026-12-09_'));
   const order = (name) => name.includes('revisiones') ? 0 : name.includes('constancias') ? 2 : 1;
@@ -38,11 +48,40 @@ before(async () => {
     ($1,'uno@example.test',now()),($2,'dos@example.test',now()),($3,'admin@example.test',now())`, [member, other, admin]);
   await db.query(`insert into public.perfiles(user_id,nombre,telefono,colegiado_numero,colegiado_activo,is_admin) values
     ($1,'Uno Ficticio','','999991',true,false),($2,'Dos Ficticio','','999992',true,false),($3,'Admin Ficticio','','999993',true,true)`, [member, other, admin]);
-  await db.exec("update public.perfiles set identity_verified_at=now(),identity_source='fixture',identity_number=colegiado_numero");
+  await db.query("update public.perfiles set identity_verified_at=now(),identity_source='fixture',identity_number=colegiado_numero where user_id<>$1", [existing]);
   await db.query("insert into storage.objects(bucket_id,name,owner_id) values('comprobantes',$1,$2)", [attachment, member]);
 });
 
 after(async () => { await db?.close(); });
+
+test('el corte conserva créditos y retiradas del Aula y permite nuevas solicitudes de la cuenta anterior', async () => {
+  await as('postgres');
+  const existingAttachment = `${existing}/fixture.pdf`;
+  await db.query("insert into storage.objects(bucket_id,name,owner_id) values('comprobantes',$1,$2)", [existingAttachment, existing]);
+  await as('authenticated', existing);
+  const before = (await db.query('select * from public.creditos_totales_por_anio(2023)')).rows[0];
+  assert.equal(Number(before?.creditos), 2);
+  await db.query('select public.creditos_sincronizar_aula()');
+  const afterSync = (await db.query('select * from public.creditos_totales_por_anio(2023)')).rows[0];
+  assert.deepEqual(afterSync, before);
+  const payload = { actividad: 'Solicitud posterior al corte', institucion: 'Entidad ficticia', tipo: 'Teórica', fecha: '2025-11-01', horas: 16, archivo_url: existingAttachment };
+  const { id } = (await db.query('select public.creditos_submit_manual($1::jsonb) as id', [JSON.stringify(payload)])).rows[0];
+  assert.equal((await db.query('select review_status from public.registros where id=$1', [id])).rows[0].review_status, 'pending');
+  await assert.rejects(db.query('select public.creditos_constancia_anual_emitir(2023)'), /CAEDUC debe confirmar el vínculo/);
+  await as('postgres');
+  const rows = (await db.query("select hash,deleted_at is not null as retired from public.registros where hash in ('SYNTH-AULA-RECONOCIDO','SYNTH-AULA-RETIRADO') order by hash")).rows;
+  assert.deepEqual(rows.map((r) => r.retired), [false, true]);
+  assert.equal((await db.query("select certificate_code from public.creditos_aula_revision where certificate_code like 'SYNTH-AULA-%'")).rows.length, 0);
+});
+
+test('la continuidad queda ligada al UID anterior y no autoriza un perfil posterior con el mismo número', async () => {
+  await as('postgres');
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'nuevo@example.test',now())", [newcomer]);
+  await db.query("insert into public.perfiles(user_id,nombre,colegiado_numero) values($1,'Cuenta posterior','999995')", [newcomer]);
+  await as('authenticated', newcomer);
+  await assert.rejects(db.query("select public.creditos_submit_manual('{}'::jsonb)"), /verified member profile/);
+  assert.equal((await db.query('select * from public.creditos_totales_por_anio(2023)')).rows.length, 0);
+});
 
 test('registra una solicitud pendiente, impide aprobar como colegiado y acredita después de revisión', async () => {
   await as('authenticated', member);

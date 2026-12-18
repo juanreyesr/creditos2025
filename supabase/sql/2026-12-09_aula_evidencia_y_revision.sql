@@ -120,7 +120,6 @@ create or replace function public.creditos_registrar_certificado(p_code text, p_
 returns boolean language plpgsql security definer set search_path = pg_catalog, public, pg_temp set timezone = 'UTC' as $$
 declare
   c aulacaeduc.cpg_certificates%rowtype;
-  r public.registros%rowtype;
   p public.perfiles%rowtype;
   v_date_text text;
   v_date date;
@@ -128,15 +127,15 @@ declare
   v_hours numeric;
   v_divisor numeric;
   v_profile_count integer := 0;
-  v_has_record boolean := false;
   v_review_state text;
   v_reasons text[] := '{}';
   v_new_record uuid;
-  v_auto_source boolean := false;
-  v_legacy_auto boolean := false;
 begin
   if coalesce(trim(p_code), '') = '' then return false; end if;
   perform pg_advisory_xact_lock(hashtext('creditos_cert:' || p_code));
+  -- An existing record keeps its date, hours, credits and review state.
+  -- A retired record also prevents a second import of the same certificate.
+  if exists(select 1 from public.registros where hash=p_code) then return false; end if;
 
   select * into c from aulacaeduc.cpg_certificates
     where certificate_code = p_code limit 1;
@@ -195,8 +194,7 @@ begin
     v_reasons := array_append(v_reasons, 'actividad_fuente_no_identificada');
   end if;
 
-  -- A directory lookup alone is not ownership. The profile must carry the
-  -- server-stamped Aula-email identity proof for this exact member number.
+  -- New Aula imports require an identity attested by CAEDUC for this number.
   select count(*) into v_profile_count from public.perfiles
    where colegiado_numero = c.collegiate_number
      and identity_verified_at is not null
@@ -215,28 +213,8 @@ begin
     end if;
   end if;
 
-  -- Keep a pointer to earlier rows, including tombstones. They are never
-  -- recreated; an active legacy row is corrected only after source proof exists.
-  select * into r from public.registros where hash = p_code
-    order by (deleted_at is null) desc, created_at desc nulls last limit 1;
-  v_has_record := found;
-  if v_has_record then
-    v_auto_source := coalesce(r.observaciones, '') ilike 'Agregado automáticamente desde Aula Virtual CPG%'
-      or coalesce(r.observaciones, '') ilike 'Importado desde Aula Virtual CPG%';
-    if not v_auto_source then return false; end if;
-    v_legacy_auto := true;
-    if r.deleted_at is not null then
-      v_reasons := array_append(v_reasons, 'registro_retirado_no_reimportar');
-    end if;
-  end if;
-
   if cardinality(v_reasons) > 0 then
-    if v_legacy_auto and r.deleted_at is null then
-      v_reasons := array_append(v_reasons, 'registro_historico_importado_sin_validacion');
-    end if;
-    perform public.creditos_aula_revision_registrar(
-      p_code, v_reasons, case when v_has_record then p_code else null end
-    );
+    perform public.creditos_aula_revision_registrar(p_code, v_reasons);
     return false;
   end if;
 
@@ -247,24 +225,11 @@ begin
       into v_divisor using 'horas_por_credito';
   end if;
   if v_divisor is null or v_divisor <= 0 then
-    perform public.creditos_aula_revision_registrar(p_code, array['parametro_horas_por_credito_no_disponible'],
-      case when v_has_record then p_code else null end);
+    perform public.creditos_aula_revision_registrar(p_code, array['parametro_horas_por_credito_no_disponible']);
     return false;
   end if;
 
-  if v_has_record then
-    update public.registros set
-      fecha = v_date,
-      horas = v_hours,
-      creditos = round(v_hours / v_divisor, 2),
-      actividad = c.video_title,
-      review_status = 'approved',
-      reviewed_at = now(),
-      review_reason = null
-    where id = r.id and deleted_at is null;
-    v_new_record := r.id;
-  else
-    insert into public.registros (
+  insert into public.registros (
       usuario_id, nombre, telefono, colegiado_numero, colegiado_activo,
       actividad, institucion, tipo, fecha, horas, creditos, observaciones,
       hash, archivo_url, archivo_mime, review_status, reviewed_at, review_reason
@@ -282,8 +247,7 @@ begin
       round(v_hours / v_divisor, 2),
       'Agregado automáticamente desde Aula Virtual CPG; video_id=' || c.video_id,
       p_code, null, null, 'approved', now(), null
-    ) returning id into v_new_record;
-  end if;
+  ) returning id into v_new_record;
 
   perform public.creditos_aula_revision_registrar(p_code, '{}', p_code);
   update public.creditos_aula_revision set
@@ -299,7 +263,7 @@ begin
           'completion_date', v_date, 'total_hours', v_hours,
           'evidence_source', 'cpg_certificates.cert_data');
   end if;
-  return not v_has_record;
+  return true;
 end $$;
 
 revoke all on function public.creditos_registrar_certificado(text, uuid)
@@ -323,6 +287,7 @@ begin
       from aulacaeduc.cpg_certificates c
      where c.collegiate_number = v_col
        and coalesce(c.certificate_code, '') <> ''
+       and not exists(select 1 from public.registros r where r.hash=c.certificate_code)
      order by c.issued_at nulls last, c.id
   loop
     begin
@@ -360,7 +325,6 @@ returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   c aulacaeduc.cpg_certificates%rowtype;
   pr public.perfiles%rowtype;
-  v_record public.registros%rowtype;
   v_id uuid;
   v_divisor numeric;
 begin
@@ -370,6 +334,9 @@ begin
     raise exception 'activity date, hours and evidence reference required';
   end if;
   perform pg_advisory_xact_lock(hashtext('creditos_cert:' || p_code));
+  if exists(select 1 from public.registros where hash=p_code) then
+    raise exception 'certificate already recorded';
+  end if;
   select * into strict c from aulacaeduc.cpg_certificates where certificate_code=p_code;
   if c.cert_type not in ('course','volunteer') or c.cert_type is null or coalesce(c.video_id,0)<=0 or nullif(trim(c.video_title),'') is null then
     raise exception 'activity source is incomplete';
@@ -380,18 +347,11 @@ begin
   select * into strict pr from public.perfiles where identity_number=c.collegiate_number
     and identity_number=colegiado_numero and identity_verified_at is not null and identity_source='caeduc_admin';
   select (valor #>> '{}')::numeric into strict v_divisor from private.creditos_parametros where clave='horas_por_credito';
-  select * into v_record from public.registros where hash=p_code limit 1;
-  if found then
-    if v_record.usuario_id <> pr.user_id or v_record.deleted_at is not null then raise exception 'historical record needs manual reconciliation'; end if;
-    update public.registros set fecha=p_date,horas=p_hours,creditos=round(p_hours/v_divisor,2),
-      review_status='approved',reviewed_by=auth.uid(),reviewed_at=now() where id=v_record.id returning id into v_id;
-  else
-    insert into public.registros (usuario_id,nombre,telefono,colegiado_numero,colegiado_activo,actividad,institucion,tipo,
+  insert into public.registros (usuario_id,nombre,telefono,colegiado_numero,colegiado_activo,actividad,institucion,tipo,
       fecha,horas,creditos,observaciones,hash,review_status,reviewed_by,reviewed_at)
       values (pr.user_id,pr.nombre,coalesce(pr.telefono,''),pr.identity_number,case when pr.colegiado_activo then 'Sí' else 'No' end,
         c.video_title,'CAEDUC - Aula Virtual CPG',case when c.cert_type='volunteer' then 'Voluntariado profesional' else 'Teórica' end,
         p_date,p_hours,round(p_hours/v_divisor,2),'Aula Virtual validada por CAEDUC',p_code,'approved',auth.uid(),now()) returning id into v_id;
-  end if;
   update public.creditos_aula_revision set review_status='resolved',reviewed_at=now(),reviewed_by=auth.uid(),
     admin_note=trim(p_evidence),linked_record_hash=p_code where certificate_code=p_code;
   insert into public.creditos_auditoria (actor_id,accion,entidad,entidad_id,detalles)
@@ -400,32 +360,6 @@ begin
 end $$;
 revoke all on function public.creditos_aula_resolver(text,date,numeric,text) from public,anon;
 grant execute on function public.creditos_aula_resolver(text,date,numeric,text) to authenticated;
-
--- Backfill an administrative review pointer for earlier auto-imports without
--- rewriting any historical record. Users may continue to see their records;
--- review can decide eligibility once the source data contract is established.
-do $$
-declare
-  r record;
-begin
-  for r in
-    select c.certificate_code
-      from aulacaeduc.cpg_certificates c
-      join public.registros g on g.hash = c.certificate_code
-     where coalesce(g.observaciones, '') ilike 'Agregado automáticamente desde Aula Virtual CPG%'
-  loop
-    perform public.creditos_aula_revision_registrar(
-      r.certificate_code,
-      array[
-        'fecha_finalizacion_no_verificada',
-        'horas_o_unidad_no_verificadas',
-        'elegibilidad_academica_no_verificada',
-        'registro_historico_importado_sin_validacion'
-      ],
-      r.certificate_code
-    );
-  end loop;
-end $$;
 
 notify pgrst, 'reload schema';
 

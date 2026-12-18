@@ -21,6 +21,26 @@ alter table public.perfiles
   add column if not exists identity_source text,
   add column if not exists identity_number text;
 
+-- Record the pre-existing account/number pairs once, inside the same
+-- transaction that removes direct profile writes. This is continuity for
+-- manual submissions, not proof of the holder's official identity.
+do $$
+begin
+  if to_regclass('private.creditos_perfiles_previos') is null then
+    create table private.creditos_perfiles_previos (
+      user_id uuid primary key references public.perfiles(user_id) on delete cascade,
+      colegiado_numero text not null
+    );
+    alter table private.creditos_perfiles_previos enable row level security;
+    revoke all on private.creditos_perfiles_previos from public, anon, authenticated;
+    insert into private.creditos_perfiles_previos(user_id, colegiado_numero)
+      select user_id, trim(colegiado_numero)
+      from public.perfiles
+      where trim(colegiado_numero) ~ '^[0-9]{1,20}$'
+        and trim(colegiado_numero) <> '100000';
+  end if;
+end $$;
+
 alter table public.registros
   add column if not exists review_status text not null default 'approved',
   add column if not exists reviewed_by uuid,
@@ -87,7 +107,9 @@ begin
  if v_uid is null then raise exception 'authentication required' using errcode='42501'; end if;
  if p_payload is null or jsonb_typeof(p_payload)<>'object' or (p_payload - array['nombre','telefono'])<>'{}'::jsonb then raise exception 'unsupported profile fields'; end if;
  if length(coalesce(p_payload->>'nombre',''))>200 or length(coalesce(p_payload->>'telefono',''))>60 then raise exception 'profile field too long'; end if;
- update public.perfiles set nombre=coalesce(nullif(trim(p_payload->>'nombre'),''),nombre),telefono=coalesce(nullif(trim(p_payload->>'telefono'),''),telefono)
+ update public.perfiles set
+   nombre=case when identity_verified_at is not null then nombre else coalesce(nullif(trim(p_payload->>'nombre'),''),nombre) end,
+   telefono=coalesce(nullif(trim(p_payload->>'telefono'),''),telefono)
  where user_id=v_uid;
  if not found then raise exception 'verified profile required' using errcode='42501'; end if;
 end $$;
@@ -100,7 +122,16 @@ declare v_uid uuid:=auth.uid(); v_profile public.perfiles%rowtype; v_id uuid; v_
 begin
  if v_uid is null then raise exception 'authentication required' using errcode='42501'; end if;
  select * into v_profile from public.perfiles where user_id=v_uid;
- if not found or nullif(trim(v_profile.colegiado_numero),'') is null or v_profile.identity_verified_at is null or v_profile.identity_number is distinct from v_profile.colegiado_numero then raise exception 'verified member profile required' using errcode='42501'; end if;
+ if not found or nullif(trim(v_profile.colegiado_numero),'') is null then
+   raise exception 'member profile required' using errcode='42501';
+ end if;
+ if not (v_profile.identity_verified_at is not null and v_profile.identity_number is not distinct from v_profile.colegiado_numero)
+    and not exists (
+      select 1 from private.creditos_perfiles_previos p
+      where p.user_id=v_uid and p.colegiado_numero=trim(v_profile.colegiado_numero)
+    ) then
+   raise exception 'verified member profile required' using errcode='42501';
+ end if;
  if v_tipo is null or v_tipo not in ('Teórica','Práctica','Voluntariado profesional') then raise exception 'invalid activity type'; end if;
  begin v_fecha:=(p_payload->>'fecha')::date; exception when others then raise exception 'valid activity date required'; end;
  if v_fecha is null or v_fecha > (now() at time zone 'America/Guatemala')::date then raise exception 'valid activity date required'; end if;

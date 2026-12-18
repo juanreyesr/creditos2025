@@ -99,7 +99,7 @@ begin
     raise exception 'Complete member profile required';
   end if;
   if v_identity_verified_at is null or v_identity_number is distinct from v_colegiado then
-    raise exception 'Verified member identity required';
+    raise exception 'CAEDUC debe confirmar el vínculo con tu número de colegiado antes de emitir una constancia oficial.';
   end if;
   if exists (
     select 1 from private.creditos_constancias_anuales c
