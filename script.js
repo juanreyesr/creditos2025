@@ -76,6 +76,10 @@ const PDF_LOGO_URL = './assets/Logo-cpg.png';
 // Nombre fijo de la comisión emisora. No se toma de cpg_cert_config porque esa tabla
 // es compartida con otras comisiones y su _commissionName puede ser de otra (p. ej. CICAPS).
 const CPG_COMMISSION_NAME = 'Comisión de Acreditación y Educación Continua (CAEDUC)';
+// Firmante fijo de los documentos oficiales (igual que la constancia anual en
+// supabase/functions/constancia-anual-pdf). Tampoco se toma de cpg_cert_config.
+const CPG_SIGNER_NAME = 'M.A. Juan J. Reyes';
+const CPG_SIGNER_TITLE = 'Coordinador';
 const PDF_LOGO_W = 96;
 const PDF_LOGO_H = 96;
 const QR_X = 450;
@@ -2724,18 +2728,19 @@ async function ensureCertSignData() {
     const cfg = cfgRow?.config || {};
     console.log('[certSign] cfg sealUrl:', cfg.sealUrl || 'vacío');
 
-    // coordinatorName y coordinatorTitle viven directamente en cpg_cert_config
-    console.log('[certSign] coordinatorName:', cfg.coordinatorName || 'vacío');
 
     __CERT_SIGN_DATA = {
       sealUrl: cfg.sealUrl || '',
       signatureUrl: cfg.signatureUrl || '',
-      signerName: cfg.coordinatorName || cfg._signerName || '',
-      signerTitle: cfg.coordinatorTitle || cfg._signerTitle || '',
+      signerName: CPG_SIGNER_NAME,
+      signerTitle: CPG_SIGNER_TITLE,
       commissionName: CPG_COMMISSION_NAME,
     };
     return __CERT_SIGN_DATA;
-  } catch (e) { console.warn('ensureCertSignData error:', e); return null; }
+  } catch (e) {
+    console.warn('ensureCertSignData error:', e);
+    return { sealUrl: '', signatureUrl: '', signerName: CPG_SIGNER_NAME, signerTitle: CPG_SIGNER_TITLE, commissionName: CPG_COMMISSION_NAME };
+  }
 }
 
 async function urlToDataUrl(url) {
