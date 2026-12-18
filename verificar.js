@@ -17,6 +17,7 @@ function getSupabase() {
     return getSupabase._c;
   } catch { return null; }
 }
+function fechaDMA(v) { const m = String(v ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : v; }
 function appendRow(tbody, label, value) {
   const tr = document.createElement('tr');
   const th = document.createElement('th'); th.textContent = label;
@@ -31,9 +32,9 @@ function renderAnnual(row) {
   appendRow(tbody, 'Estado', row.estado);
   appendRow(tbody, 'Número de constancia', row.numero);
   appendRow(tbody, 'Año académico certificado', row.anio_academico);
-  appendRow(tbody, 'Período académico', `${row.periodo_inicio} al ${row.periodo_fin}`);
-  appendRow(tbody, 'Fecha de emisión', row.emitida);
-  appendRow(tbody, 'Fecha de vencimiento', row.vence);
+  appendRow(tbody, 'Período académico', `${fechaDMA(row.periodo_inicio)} al ${fechaDMA(row.periodo_fin)}`);
+  appendRow(tbody, 'Fecha de emisión', fechaDMA(row.emitida));
+  appendRow(tbody, 'Fecha de vencimiento', fechaDMA(row.vence));
   appendRow(tbody, 'Horas académicas', row.horas);
   appendRow(tbody, 'Créditos reconocidos', row.creditos);
   appendRow(tbody, 'Institución emisora', row.emisor);
@@ -46,7 +47,7 @@ function renderLegacy(row) {
   const table = document.createElement('table'); table.className = 'table';
   const tbody = document.createElement('tbody'); table.appendChild(tbody);
   appendRow(tbody, 'Número de constancia', row.correlativo);
-  appendRow(tbody, 'Fecha', row.fecha);
+  appendRow(tbody, 'Fecha', fechaDMA(row.fecha));
   appendRow(tbody, 'Horas', row.horas);
   appendRow(tbody, 'Créditos', row.creditos);
   const note = document.createElement('p'); note.className = 'muted';

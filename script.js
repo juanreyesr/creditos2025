@@ -80,6 +80,8 @@ const CPG_COMMISSION_NAME = 'Comisión de Acreditación y Educación Continua (C
 // supabase/functions/constancia-anual-pdf). Tampoco se toma de cpg_cert_config.
 const CPG_SIGNER_NAME = 'M.A. Juan J. Reyes';
 const CPG_SIGNER_TITLE = 'Coordinador';
+// Fechas en documentos oficiales: día/mes/año.
+function fechaDMA(v) { const m = String(v ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : (String(v ?? '') || '—'); }
 const PDF_LOGO_W = 96;
 const PDF_LOGO_H = 96;
 const QR_X = 450;
@@ -2875,7 +2877,7 @@ async function generarConstanciaPDF(rec, localFileBlob) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
   doc.text(`No. ${rec.correlativo}`, pad, 112);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(12);
-  const lines = [`Nombre: ${rec.nombre}`, `Teléfono: ${rec.telefono}`, `Colegiado No.: ${(rec.colegiado_numero ?? rec.colegiadoNumero) || '—'} (Activo: ${(rec.colegiado_activo ?? rec.colegiadoActivo) || '—'})`, `Actividad: ${rec.actividad}`, `Institución: ${rec.institucion}`, `Tipo: ${rec.tipo}`, `Fecha: ${rec.fecha}`, `Horas: ${rec.horas}`, `Créditos (16h = 1): ${rec.creditos}`];
+  const lines = [`Nombre: ${rec.nombre}`, `Teléfono: ${rec.telefono}`, `Colegiado No.: ${(rec.colegiado_numero ?? rec.colegiadoNumero) || '—'} (Activo: ${(rec.colegiado_activo ?? rec.colegiadoActivo) || '—'})`, `Actividad: ${rec.actividad}`, `Institución: ${rec.institucion}`, `Tipo: ${rec.tipo}`, `Fecha: ${fechaDMA(rec.fecha)}`, `Horas: ${rec.horas}`, `Créditos (16h = 1): ${rec.creditos}`];
   let y = 140; const lineH = 18;
   for (const ln of lines) { doc.text(String(ln), pad, y); y += lineH; }
   if (rec.observaciones) { doc.text(`Observaciones: ${rec.observaciones}`, pad, y); y += lineH; }
@@ -2935,7 +2937,30 @@ async function generarConstanciaPDF(rec, localFileBlob) {
 ======================================================= */
 function baseName(path) { const p = String(path || '').split('?')[0]; const parts = p.split('/'); return parts[parts.length-1] || '—'; }
 
+// Genera el registro en el servidor (Edge Function registro-unificado-pdf), que
+// incrusta el sello y la firma oficiales desde el almacenamiento privado.
+async function generarConsolidadoServidor(rows, yearFilter) {
+  const sb = getSupabaseClient(); if (!sb) return null;
+  const { data: sessionData } = await sb.auth.getSession();
+  const token = sessionData?.session?.access_token; if (!token) return null;
+  const base = String(window.SB_URL || '').replace(/\/$/, ''); if (!base) return null;
+  const res = await fetch(`${base}/functions/v1/registro-unificado-pdf`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, apikey: window.SB_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ anio: yearFilter ? Number(yearFilter) : null }),
+  });
+  if (!res.ok || !String(res.headers.get('content-type') || '').includes('pdf')) { console.warn('[registro-unificado-pdf]', res.status); return null; }
+  const blob = await res.blob();
+  const last = [...(rows || [])].sort((a, b) => new Date(b.created_at || b.fecha || 0) - new Date(a.created_at || a.fecha || 0))[0] || {};
+  const colegiado = (last.colegiado_numero ?? last.colegiadoNumero) || 'CPG';
+  const filename = `Registro_Unificado_Creditos${yearFilter ? `_${yearFilter}` : ''}_${String(colegiado).replace(/[^0-9A-Za-z_-]/g,'') || 'CPG'}_${new Date().toISOString().slice(0,10)}.pdf`;
+  const doc = { output: () => blob, save: (name) => { const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); } };
+  return { doc, blob, filename };
+}
+
 async function generarConsolidadoPDF(rows, yearFilter) {
+  try { const srv = await generarConsolidadoServidor(rows, yearFilter); if (srv) return srv; }
+  catch (e) { console.warn('Registro en servidor no disponible, se genera en el navegador:', e); }
   if (!window.jspdf || !window.jspdf.jsPDF) throw new Error('jsPDF missing');
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -2987,7 +3012,7 @@ async function generarConsolidadoPDF(rows, yearFilter) {
   doc.text(doc.splitTextToSize(String(nombre), colR - colL - 16)[0], colL, y + 35);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   doc.text(`Colegiado No. ${colegiado}  ·  Activo: ${activo}`, colL, y + 51);
-  doc.text(`Fecha de emisión: ${emision}`, colL, y + 65);
+  doc.text(`Fecha de emisión: ${fechaDMA(emision)}`, colL, y + 65);
   doc.setTextColor(...GREEN); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
   doc.text(fmt(totalCred), colR, y + 42);
   const totW = doc.getTextWidth(fmt(totalCred));
@@ -2999,7 +3024,7 @@ async function generarConsolidadoPDF(rows, yearFilter) {
   // ── Tabla de actividades ──
   const body = sorted.map((r, i) => [
     String(i + 1),
-    String(r.fecha || '—').slice(0, 10),
+    fechaDMA(r.fecha),
     String(r.actividad || '—').trim(),
     String(r.institucion || '—').trim(),
     fmtH(r.horas),
@@ -3045,7 +3070,7 @@ async function generarConsolidadoPDF(rows, yearFilter) {
     doc.line(pad, pageH - footerH, pageW - pad, pageH - footerH);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED);
     doc.text('Este documento se actualiza cada vez que se registra una nueva actividad.', pad, pageH - footerH + 14);
-    doc.text(`Colegiado ${colegiado} · Emitido ${emision} · Página ${p} de ${pages}`, pageW - pad, pageH - footerH + 14, { align: 'right' });
+    doc.text(`Colegiado ${colegiado} · Emitido ${fechaDMA(emision)} · Página ${p} de ${pages}`, pageW - pad, pageH - footerH + 14, { align: 'right' });
   }
   doc.setTextColor(0);
 

@@ -188,7 +188,8 @@
       body.replaceChildren();
       for (const cert of certificates) {
         const tr = document.createElement('tr');
-        for (const value of [cert.numero, cert.anio_academico, cert.emitida, cert.vence, cert.estado]) {
+        const dma = v => { const m = String(v ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : v; };
+        for (const value of [cert.numero, cert.anio_academico, dma(cert.emitida), dma(cert.vence), cert.estado]) {
           const td = document.createElement('td'); td.textContent = value ?? '—'; tr.appendChild(td);
         }
         const action = document.createElement('td');
