@@ -117,6 +117,7 @@ body:not(.member-dashboard) .member-nav{display:none}
 .uploader{border-color:#b9cece;background:#f8fbfb}
 @media(max-width:950px){.member-nav{order:3;width:100%;overflow:auto}.topbar{align-items:flex-start;flex-wrap:wrap}.top-actions{min-width:0;max-width:100%;width:100%;justify-content:flex-start}.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.container{margin:14px auto;padding:0 12px}.card{padding:16px}.brand{min-width:0}.brand h1{font-size:14px}.top-actions{gap:5px}.nav-btn{padding:7px 9px;font-size:12px}.member-welcome h2,.section-heading h2{font-size:22px}.dashboard-metrics{gap:8px}.metric-card{padding:12px}.metric-card strong{font-size:24px}.wizard-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.wizard-steps li{font-size:12px}.dashboard-shortcuts .btn{width:100%}.section-heading .year-picker{width:100%}.activity-review-summary dl{grid-template-columns:1fr}}
+@media(max-width:600px){.login-required-actions .btn{width:100%}}
 label{display:flex;flex-direction:column;gap:6px;font-weight:500}
 input,select,textarea{
   background:var(--card);color:var(--text);min-width:0;

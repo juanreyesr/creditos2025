@@ -239,9 +239,8 @@ set search_path = pg_catalog, public, pg_temp
 as $$
   select r.correlativo, null::text, null::text, null::text, null::text,
          r.fecha, r.horas, r.creditos
-    from public.registros r
+    from public.creditos_registros_elegibles r
    where r.correlativo = c and r.hash = h
-     and r.deleted_at is null
    limit 1
 $$;
 revoke all on function public.verify_constancia(text, text) from public;

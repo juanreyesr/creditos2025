@@ -159,15 +159,24 @@ test('los cambios de identidad y acreditación requieren autorización instituci
   await db.query("select public.creditos_vincular_identidad('uno@example.test','999991','Uno Ficticio',true,'Referencia sintética')");
   const [{ id }] = (await db.query("select public.creditos_aula_resolver('SYNTH-MISSING-DATE','2025-03-01',16,'Acta sintética 001') as id")).rows;
   await as('authenticated', member);
+  const [{ correlativo, hash }] = (await db.query('select correlativo, hash from public.creditos_registros_elegibles where id=$1', [id])).rows;
+  const verify = 'select * from public.verify_constancia($1,$2)';
+  await as('anon');
+  assert.equal((await db.query(verify, [correlativo, hash])).rows.length, 1);
+  await as('authenticated', member);
   const [{ requested }] = (await db.query("select public.creditos_request_exclusion($1,'Solicitud sintética de exclusión') as requested", [id])).rows;
   await as('authenticated', admin);
   await db.query("select public.creditos_resolve_exclusion($1,'approved','Resolución sintética')", [requested]);
   await as('authenticated', member);
   assert.equal((await db.query('select id from public.creditos_registros_elegibles where id=$1', [id])).rows.length, 0);
+  await as('anon');
+  assert.equal((await db.query(verify, [correlativo, hash])).rows.length, 0);
   await as('authenticated', admin);
   await db.query("select public.creditos_resolve_exclusion($1,'restored','Restitución sintética')", [requested]);
   await as('authenticated', member);
   assert.equal((await db.query('select id from public.creditos_registros_elegibles where id=$1', [id])).rows.length, 1);
+  await as('anon');
+  assert.equal((await db.query(verify, [correlativo, hash])).rows.length, 1);
 });
 
 test('Aula acredita evidencia completa solo cuando los clientes carecen de escritura en el origen', async () => {
