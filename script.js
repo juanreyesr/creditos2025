@@ -73,6 +73,13 @@ const MAX_FILE_MB = 10;
 const ALLOWED_MIME = ["application/pdf","image/png","image/jpeg","image/jpg"];
 
 const PDF_LOGO_URL = './assets/Logo-cpg.png';
+// Nombre fijo de la comisión emisora. No se toma de cpg_cert_config porque esa tabla
+// es compartida con otras comisiones y su _commissionName puede ser de otra (p. ej. CICAPS).
+const CPG_COMMISSION_NAME = 'Comisión de Acreditación y Educación Continua (CAEDUC)';
+// Firmante fijo de los documentos oficiales (igual que la constancia anual en
+// supabase/functions/constancia-anual-pdf). Tampoco se toma de cpg_cert_config.
+const CPG_SIGNER_NAME = 'M.A. Juan J. Reyes';
+const CPG_SIGNER_TITLE = 'Coordinador';
 const PDF_LOGO_W = 96;
 const PDF_LOGO_H = 96;
 const QR_X = 450;
@@ -2721,18 +2728,19 @@ async function ensureCertSignData() {
     const cfg = cfgRow?.config || {};
     console.log('[certSign] cfg sealUrl:', cfg.sealUrl || 'vacío');
 
-    // coordinatorName y coordinatorTitle viven directamente en cpg_cert_config
-    console.log('[certSign] coordinatorName:', cfg.coordinatorName || 'vacío');
 
     __CERT_SIGN_DATA = {
       sealUrl: cfg.sealUrl || '',
       signatureUrl: cfg.signatureUrl || '',
-      signerName: cfg.coordinatorName || cfg._signerName || '',
-      signerTitle: cfg.coordinatorTitle || cfg._signerTitle || '',
-      commissionName: cfg._commissionName || 'Comisión de Acreditación y Educación Continua',
+      signerName: CPG_SIGNER_NAME,
+      signerTitle: CPG_SIGNER_TITLE,
+      commissionName: CPG_COMMISSION_NAME,
     };
     return __CERT_SIGN_DATA;
-  } catch (e) { console.warn('ensureCertSignData error:', e); return null; }
+  } catch (e) {
+    console.warn('ensureCertSignData error:', e);
+    return { sealUrl: '', signatureUrl: '', signerName: CPG_SIGNER_NAME, signerTitle: CPG_SIGNER_TITLE, commissionName: CPG_COMMISSION_NAME };
+  }
 }
 
 async function urlToDataUrl(url) {
@@ -2757,7 +2765,7 @@ async function urlToDataUrl(url) {
 }
 
 // Dibuja el bloque de firma en la parte inferior de la última página del PDF
-async function drawSignatureBlock(doc, signData) {
+async function drawSignatureBlock(doc, signData, topY) {
   if (!signData) return;
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -2783,7 +2791,7 @@ async function drawSignatureBlock(doc, signData) {
   const sealX = groupX + sigMaxW + gap;
 
   // Separador superior
-  const blockTopY = pageH - 140;
+  const blockTopY = Number.isFinite(topY) ? topY : pageH - 140;
   doc.setLineWidth(0.3); doc.setDrawColor(180, 180, 180);
   doc.line(pad, blockTopY, pageW - pad, blockTopY);
 
@@ -2931,66 +2939,118 @@ async function generarConsolidadoPDF(rows, yearFilter) {
   if (!window.jspdf || !window.jspdf.jsPDF) throw new Error('jsPDF missing');
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  if (typeof doc.autoTable !== 'function') throw new Error('jsPDF-AutoTable no cargó');
   const pad = 40;
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const usableW = pageW - pad*2;
-  const sorted = [...(rows||[])].sort((a,b) => new Date(a.created_at||a.fecha) - new Date(b.created_at||b.fecha));
-  const last = sorted[sorted.length-1] || rows[0] || {};
-  const totalCred = (rows||[]).reduce((acc, r) => acc + (Number(r.creditos) || 0), 0);
-  const totalCredRounded = Math.round(totalCred*100)/100;
+  const usableW = pageW - pad * 2;
+  const INST = [38, 35, 98], GREEN = [5, 104, 57], SOFT = [238, 237, 248], MUTED = [90, 94, 110];
+  const footerH = 34;
+  const fmt = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtH = n => { const v = Number(n) || 0; return Number.isInteger(v) ? String(v) : v.toLocaleString('es-GT', { maximumFractionDigits: 2 }); };
+  const sorted = [...(rows || [])].sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || new Date(a.created_at || 0) - new Date(b.created_at || 0));
+  const latest = [...(rows || [])].sort((a, b) => new Date(b.created_at || b.fecha || 0) - new Date(a.created_at || a.fecha || 0))[0] || {};
+  const totalCred = sorted.reduce((acc, r) => acc + (Number(r.creditos) || 0), 0);
+  const totalHoras = sorted.reduce((acc, r) => acc + (Number(r.horas) || 0), 0);
   const titleSuffix = yearFilter ? ` — Año ${yearFilter}` : '';
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
-  doc.text('Registro unificado de Créditos Académicos' + titleSuffix, pad, 56);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
-  doc.text('Colegio de Psicólogos de Guatemala — Artículo 16: 1 crédito = 16 horas', pad, 74);
-  try { const logo = await ensurePdfLogoDataUrl(); if (logo) doc.addImage(logo, 'PNG', pageW - pad - 64, 24, 64, 64); } catch {}
-  const nombre = last.nombre || '—';
-  const colegiado = (last.colegiado_numero ?? last.colegiadoNumero) || '—';
-  const activo = (last.colegiado_activo ?? last.colegiadoActivo) || '—';
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-  doc.text('Datos del agremiado', pad, 104);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
-  doc.text(`Nombre completo: ${nombre}`, pad, 124);
-  doc.text(`Colegiado No.: ${colegiado} (Activo: ${activo})`, pad, 140);
-  doc.text(`Fecha de emisión: ${new Date().toISOString().slice(0,10)}`, pad, 156);
-  let y = 186;
-  const rowH = 18;
-  const col = { act: pad, inst: pad + Math.floor(usableW*0.36), horas: pad + Math.floor(usableW*0.66), cred: pad + Math.floor(usableW*0.76), docu: pad + Math.floor(usableW*0.86) };
-  const drawHeader = () => {
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
-    doc.text('Actividad', col.act, y); doc.text('Institución', col.inst, y);
-    doc.text('Horas', col.horas, y, { align: 'right' }); doc.text('Créditos', col.cred, y, { align: 'right' });
-    doc.text('Documento', col.docu, y);
-    doc.setLineWidth(0.5); doc.line(pad, y+6, pageW-pad, y+6);
-    y += rowH; doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  };
-  drawHeader();
-  for (const r of sorted) {
-    if (y > pageH - 90) { doc.addPage(); y = 60; drawHeader(); }
-    const cut = (t, n) => t.length > n ? (t.slice(0, n-1) + '…') : t;
-    doc.text(cut(String(r.actividad || '—'), 38), col.act, y);
-    doc.text(cut(String(r.institucion || '—'), 28), col.inst, y);
-    doc.text(String(Number(r.horas) || 0), col.horas, y, { align: 'right' });
-    doc.text(String(Math.round((Number(r.creditos)||0)*100)/100), col.cred, y, { align: 'right' });
-    doc.text(cut(r.archivo_url ? baseName(r.archivo_url) : '—', 22), col.docu, y);
-    y += rowH;
-  }
-  y += 10; doc.setLineWidth(0.8); doc.line(pad, y, pageW-pad, y); y += 18;
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-  doc.text(`Total de créditos acumulados${titleSuffix}: ${totalCredRounded}`, pad, y);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(120);
-  doc.text('Este documento se actualiza cada vez que se registra una nueva actividad.', pad, pageH - 148);
-  doc.setTextColor(0);
+  const nombre = latest.nombre || '—';
+  const colegiado = (latest.colegiado_numero ?? latest.colegiadoNumero) || '—';
+  const activo = (latest.colegiado_activo ?? latest.colegiadoActivo) || '—';
+  const emision = new Date().toISOString().slice(0, 10);
+  const logo = await ensurePdfLogoDataUrl().catch(() => null);
 
-  // ── Firma / sello del coordinador en última página ──
+  // ── Encabezado ──
+  doc.setFillColor(...INST); doc.rect(0, 0, pageW, 6, 'F');
+  doc.setFillColor(...GREEN); doc.rect(0, 6, pageW, 2, 'F');
+  const logoSize = 62;
+  if (logo) { try { doc.addImage(logo, 'PNG', pageW - pad - logoSize, 22, logoSize, logoSize); } catch {} }
+  const titleW = usableW - (logo ? logoSize + 16 : 0);
+  doc.setTextColor(...INST); doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+  const titleLines = doc.splitTextToSize('Registro unificado de Créditos Académicos' + titleSuffix, titleW);
+  doc.text(titleLines, pad, 46);
+  let y = 46 + (titleLines.length - 1) * 18 + 18;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...MUTED);
+  doc.text('Colegio de Psicólogos de Guatemala', pad, y); y += 13;
+  doc.text(CPG_COMMISSION_NAME, pad, y); y += 13;
+  doc.text('Artículo 16: 1 crédito = 16 horas', pad, y);
+  y = Math.max(y, 22 + logoSize) + 18;
+
+  // ── Datos del agremiado (recuadro) ──
+  const boxH = 74;
+  doc.setFillColor(...SOFT); doc.setDrawColor(213, 213, 227); doc.setLineWidth(0.6);
+  doc.roundedRect(pad, y, usableW, boxH, 6, 6, 'FD');
+  const colL = pad + 14, colR = pad + usableW * 0.62;
+  doc.setTextColor(...MUTED); doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+  doc.text('DATOS DEL AGREMIADO', colL, y + 17);
+  doc.text('TOTAL ACUMULADO', colR, y + 17);
+  doc.setTextColor(20, 20, 30); doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+  doc.text(doc.splitTextToSize(String(nombre), colR - colL - 16)[0], colL, y + 35);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(`Colegiado No. ${colegiado}  ·  Activo: ${activo}`, colL, y + 51);
+  doc.text(`Fecha de emisión: ${emision}`, colL, y + 65);
+  doc.setTextColor(...GREEN); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
+  doc.text(fmt(totalCred), colR, y + 42);
+  const totW = doc.getTextWidth(fmt(totalCred));
+  doc.setFontSize(10); doc.text('créditos', colR + totW + 6, y + 42);
+  doc.setTextColor(...MUTED); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(`${fmtH(totalHoras)} horas · ${sorted.length} actividad${sorted.length === 1 ? '' : 'es'}`, colR, y + 60);
+  y += boxH + 18;
+
+  // ── Tabla de actividades ──
+  const body = sorted.map((r, i) => [
+    String(i + 1),
+    String(r.fecha || '—').slice(0, 10),
+    String(r.actividad || '—').trim(),
+    String(r.institucion || '—').trim(),
+    fmtH(r.horas),
+    fmt(r.creditos),
+  ]);
+  doc.autoTable({
+    startY: y,
+    margin: { left: pad, right: pad, top: 48, bottom: footerH + 14 },
+    head: [['#', 'Fecha', 'Actividad', 'Institución', 'Horas', 'Créditos']],
+    body,
+    foot: [[{ content: `Total${titleSuffix}`, colSpan: 4, styles: { halign: 'right' } }, fmtH(totalHoras), fmt(totalCred)]],
+    showFoot: 'lastPage',
+    theme: 'grid',
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: { top: 5, bottom: 5, left: 6, right: 6 }, textColor: [36, 36, 58], lineColor: [221, 221, 232], lineWidth: 0.5, valign: 'middle', overflow: 'linebreak' },
+    headStyles: { fillColor: INST, textColor: 255, fontStyle: 'bold', fontSize: 9 },
+    footStyles: { fillColor: SOFT, textColor: INST, fontStyle: 'bold', fontSize: 10 },
+    alternateRowStyles: { fillColor: [249, 249, 252] },
+    columnStyles: {
+      0: { cellWidth: 24, halign: 'center', textColor: MUTED },
+      1: { cellWidth: 62, halign: 'center' },
+      2: { cellWidth: 'auto' },
+      3: { cellWidth: 136 },
+      4: { cellWidth: 42, halign: 'right' },
+      5: { cellWidth: 52, halign: 'right' },
+    },
+    didParseCell: data => { if ((data.section === 'head' || data.section === 'foot') && data.column.index >= 4) data.cell.styles.halign = 'right'; if (data.section === 'head' && data.column.index <= 1) data.cell.styles.halign = 'center'; },
+  });
+  y = doc.lastAutoTable.finalY + 16;
+
+  // ── Firma / sello del coordinador: después de la tabla, sin encimarse ──
+  const sigBlockH = 140;
+  if (y + sigBlockH > pageH - footerH - 10) { doc.addPage(); y = 60; }
   try {
     const signData = await ensureCertSignData();
-    await drawSignatureBlock(doc, signData);
+    await drawSignatureBlock(doc, signData, Math.max(y, pageH - footerH - sigBlockH - 10));
   } catch (e) { console.warn('No se pudo agregar bloque de firma:', e); }
 
+  // ── Pie de página en todas las páginas ──
+  const pages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(213, 213, 227); doc.setLineWidth(0.5);
+    doc.line(pad, pageH - footerH, pageW - pad, pageH - footerH);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED);
+    doc.text('Este documento se actualiza cada vez que se registra una nueva actividad.', pad, pageH - footerH + 14);
+    doc.text(`Colegiado ${colegiado} · Emitido ${emision} · Página ${p} de ${pages}`, pageW - pad, pageH - footerH + 14, { align: 'right' });
+  }
+  doc.setTextColor(0);
+
   const yearTag = yearFilter ? `_${yearFilter}` : '';
-  const filename = `Registro_Unificado_Creditos${yearTag}_${String(colegiado).replace(/[^0-9A-Za-z_-]/g,'') || 'CPG'}_${new Date().toISOString().slice(0,10)}.pdf`;
+  const filename = `Registro_Unificado_Creditos${yearTag}_${String(colegiado).replace(/[^0-9A-Za-z_-]/g,'') || 'CPG'}_${emision}.pdf`;
   const blob = doc.output('blob');
   return { doc, blob, filename };
 }
