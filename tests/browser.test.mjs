@@ -200,6 +200,10 @@ test('la navegación del colegiado cabe en móvil y conserva las herramientas se
     await menu.waitFor({ state: 'visible' });
     for (const width of [320, 390, 549, 768]) {
       await page.setViewportSize({ width, height: 750 });
+      for (const id of ['aulaVirtualNavBtn', 'reglamentoBtn']) {
+        const bounds = await page.locator('#' + id).boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
+      }
       const buttons = menu.locator('button');
       assert.deepEqual(await buttons.allTextContents(), ['Inicio', 'Mis créditos', 'Mis constancias', 'Nueva solicitud', 'Mis solicitudes']);
       for (const button of await buttons.all()) {

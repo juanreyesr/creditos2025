@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light" />
   <title>Registro de Créditos Académicos — CPG</title>
   <style>.modal{display:none}</style>
-  <link rel="stylesheet" href="./styles.css?v=mobile-11" />
+  <link rel="stylesheet" href="./styles.css?v=mobile-12" />
   <link rel="icon" href="data:,">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
@@ -39,20 +39,22 @@
         <button class="btn nav-btn member-nav-btn" data-target="formSection" type="button">Nueva solicitud</button>
         <button class="btn nav-btn member-nav-btn" data-target="requestsSection" type="button">Mis solicitudes</button>
       </div>
+      <div class="header-essentials">
+        <button class="btn nav-btn" id="aulaVirtualNavBtn" type="button" style="display:none" title="Ir al Aula Virtual CPG (sesión compartida)">
+          <span class="nav-icon">🎓</span> Aula Virtual
+        </button>
+        <button class="btn nav-btn" id="reglamentoBtn" type="button">
+          Reglamento CAEDUC
+        </button>
+      </div>
       <button class="btn nav-btn tools-toggle" type="button" id="toolsToggle" aria-expanded="false" aria-controls="headerTools">Más opciones</button>
       <div id="headerTools" class="header-tools">
       <button class="btn nav-btn" id="guiaBtn" type="button">
         Guía de uso
       </button>
-      <button class="btn nav-btn" id="reglamentoBtn" type="button">
-        Reglamento CAEDUC
-      </button>
       <a class="btn nav-btn" href="./verificar.html">
         Verificar constancia
       </a>
-      <button class="btn nav-btn" id="aulaVirtualNavBtn" type="button" style="display:none" title="Ir al Aula Virtual CPG (sesión compartida)">
-        <span class="nav-icon">🎓</span> Aula Virtual
-      </button>
       <div class="profile-nav-badge" id="profileNavBadge" style="display:none">
         <div class="pnb-avatar" id="profileNavAvatar">?</div>
         <div class="pnb-info">
