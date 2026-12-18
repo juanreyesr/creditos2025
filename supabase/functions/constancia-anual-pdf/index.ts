@@ -6,6 +6,12 @@ import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
 import { PDFDocument, StandardFonts, rgb, type PDFImage } from 'npm:pdf-lib@1.17.1';
 import QRCode from 'npm:qrcode@1.5.4';
 
+// Fechas oficiales en formato día/mes/año.
+const fechaDMA = (value: unknown) => {
+  const m = String(value ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(value ?? '');
+};
+
 const productionProject = 'ilyospunwucdojrnfgti.supabase.co';
 const productionSettings = {
   CERTIFICATE_ASSETS_BUCKET: 'official-certificate-assets',
@@ -121,8 +127,8 @@ Deno.serve(async (req) => {
     put(`Período certificado: 1 de enero al 31 de diciembre de ${text(cert.anio_academico)}.`, 54, 481 - rowOffset, 11);
     put(`Horas académicas: ${text(cert.horas)}`, 54, 438 - rowOffset, 12, bold, blue);
     put(`Créditos reconocidos: ${text(cert.creditos)}`, 54, 414 - rowOffset, 12, bold, blue);
-    put(`Emitida: ${text(cert.emitida)}`, 54, 371, 10);
-    put(`Vence: ${text(cert.vence)}`, 54, 350, 10);
+    put(`Emitida: ${fechaDMA(cert.emitida)}`, 54, 371, 10);
+    put(`Vence: ${fechaDMA(cert.vence)}`, 54, 350, 10);
     const verificationUrl = `${publicBase}/verificar.html?id=${encodeURIComponent(certificateId)}`;
     const qrPng = await QRCode.toBuffer(verificationUrl, { type: 'png', width: 240, margin: 1 });
     const qr = await pdf.embedPng(qrPng);
