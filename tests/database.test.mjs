@@ -44,7 +44,7 @@ before(async () => {
   for (const name of additions.sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
     await db.exec(await readFile(new URL(name, sqlRoot), 'utf8'));
   }
-  for (const name of files.filter((n) => n >= '2026-12-10').sort()) {
+  for (const name of files.filter((n) => n >= '2026-12-10' && !n.includes('previos_unicos')).sort()) {
     await db.exec(await readFile(new URL(name, sqlRoot), 'utf8'));
   }
   await db.query(`insert into auth.users(id,email,email_confirmed_at) values
@@ -257,4 +257,27 @@ test('dos cuentas previas con el mismo número: la primera que verifica lo vincu
   assert.equal((await db.query(auto, [c, '999990', 'Cuenta nueva'])).rows[0].r, 'numero_en_uso');
   assert.equal((await db.query(auto, [b, '999990', 'Cuenta B'])).rows[0].r, 'vinculado');
   assert.equal((await db.query(auto, [a, '999990', 'Cuenta A'])).rows[0].r, 'numero_en_uso');
+});
+
+test('la depuración conserva la cuenta previa más activa por número y lo impide en adelante', async () => {
+  const vieja = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  const reciente = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+  await as('postgres');
+  await db.query(`insert into auth.users(id,email,email_confirmed_at,last_sign_in_at,created_at) values
+    ($1,'vieja@example.test',now(),'2024-01-01','2023-01-01'),($2,'reciente@example.test',now(),'2026-12-01','2023-06-01')`, [vieja, reciente]);
+  await db.query("insert into public.perfiles(user_id,nombre,colegiado_numero) values($1,'Vieja','999980'),($2,'Reciente','999980')", [vieja, reciente]);
+  await db.query("insert into private.creditos_perfiles_previos(user_id,colegiado_numero) values($1,'999980'),($2,'999980')", [vieja, reciente]);
+  await db.exec(await readFile(new URL('2026-12-18_vinculo_previos_unicos.sql', sqlRoot), 'utf8'));
+  const kept = (await db.query("select user_id from private.creditos_perfiles_previos where colegiado_numero='999980'")).rows;
+  assert.deepEqual(kept.map((r) => r.user_id), [reciente]);
+  // The pair 999990 from the earlier test keeps the verified account (b).
+  const verified = (await db.query("select user_id from private.creditos_perfiles_previos where colegiado_numero='999990'")).rows;
+  assert.deepEqual(verified.map((r) => r.user_id), ['99999999-9999-4999-8999-999999999992']);
+  assert.equal((await db.query("select count(*)::int as n from private.creditos_perfiles_previos_descartados")).rows[0].n, 2);
+  assert.equal((await db.query("select count(*)::int as n from public.perfiles where user_id=$1", [vieja])).rows[0].n, 1);
+  await assert.rejects(db.query("insert into private.creditos_perfiles_previos(user_id,colegiado_numero) values($1,'999980')", [vieja]), /duplicate key/);
+  await as('service_role');
+  const auto = 'select public.creditos_vincular_automatico($1,$2,$3,true) as r';
+  assert.equal((await db.query(auto, [vieja, '999980', 'Vieja'])).rows[0].r, 'numero_en_uso');
+  assert.equal((await db.query(auto, [reciente, '999980', 'Reciente'])).rows[0].r, 'vinculado');
 });
