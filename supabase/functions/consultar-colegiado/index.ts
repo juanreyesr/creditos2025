@@ -176,19 +176,29 @@ async function vincularPerfil(req: Request, proof: unknown): Promise<Response> {
     return json({ error: "Confirma tu correo electrónico antes de vincular el colegiado." }, 403);
   }
 
-  // A legacy Aula profile is writable by its clients. CAEDUC attests ownership.
-  const { data: profile, error: profileError } = await sb.from("perfiles")
-    .select("identity_number,identity_verified_at,identity_source")
-    .eq("user_id", user.id).maybeSingle();
-  if (profileError) return json({ error: "No se pudo revisar el perfil de la cuenta." }, 503);
-  if (profile?.identity_verified_at && profile.identity_number === claims.numero &&
-      profile.identity_source === "caeduc_admin") {
-    return json({ ok: true, numero: claims.numero, nombre: claims.nombre, estatus: claims.estatus });
+  // Automatic link: the proof is a fresh, signed lookup in the CPG directory and
+  // the email is confirmed. The database keeps one verified account per number,
+  // preserves accounts from before the migration, and lets CAEDUC override.
+  const { data: resultado, error: linkError } = await sb.rpc("creditos_vincular_automatico", {
+    p_user: user.id,
+    p_numero: claims.numero,
+    p_nombre: claims.nombre,
+    p_activo: claims.estatus === "ACTIVO",
+  });
+  if (linkError) {
+    console.error(JSON.stringify({ evento: "vinculo_no_guardado", error: linkError.message }));
+    return json({ error: "No se pudo vincular el número de colegiado. Intenta de nuevo." }, 503);
   }
-  return json({
-    error: "CAEDUC debe validar el vínculo entre tu cuenta y el número de colegiado.",
-    vinculo_pendiente_revision: true,
-  }, 409);
+  if (resultado === "vinculado" || resultado === "ya_vinculado") {
+    return json({ ok: true, numero: claims.numero, nombre: claims.nombre, estatus: claims.estatus, resultado });
+  }
+  if (resultado === "cuenta_no_confirmada") {
+    return json({ error: "Confirma tu correo electrónico antes de vincular el colegiado." }, 403);
+  }
+  const error = resultado === "numero_en_uso"
+    ? "Este número de colegiado ya está vinculado a otra cuenta. Contacta a CAEDUC."
+    : "Tu cuenta ya tiene otro número de colegiado. Contacta a CAEDUC para corregirlo.";
+  return json({ error, vinculo_pendiente_revision: true, motivo: resultado }, 409);
 }
 
 async function consultarOrigen(id: string): Promise<Origen> {

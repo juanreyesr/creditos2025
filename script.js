@@ -1369,7 +1369,7 @@ async function handlePostAuthColData(userId) {
   const {data:{session}}=await sb.auth.getSession();
   const response=await fetch(window.SB_URL+'/functions/v1/consultar-colegiado',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${session?.access_token||''}`},body:JSON.stringify({action:'link',proof:colData.link_proof})});
   let result={};try{result=await response.json();}catch{}
-  if(!response.ok){if(response.status===409&&result.vinculo_pendiente_revision)showToast('Tu número requiere revisión de vinculación. Contacta a CAEDUC.','warn');else showToast(result.error||'No se pudo vincular el número verificado.','error');return;}
+  if(!response.ok){showToast(result.error||'No se pudo vincular el número verificado.',response.status===409?'warn':'error');return;}
   sessionStorage.removeItem('pendingColData');
 }
 
@@ -3156,7 +3156,7 @@ document.getElementById('setupGuardarBtn')?.addEventListener('click', async () =
   const sb=getSupabaseClient(),{data:{session}}=await sb.auth.getSession();
   const linkRes=await fetch(window.SB_URL+'/functions/v1/consultar-colegiado',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${session?.access_token||''}`},body:JSON.stringify({action:'link',proof:__SETUP_VERIFIED_DATA.link_proof})});
   let linkData={};try{linkData=await linkRes.json();}catch{}
-  if(!linkRes.ok){if(stateEl)stateEl.textContent=linkData.vinculo_pendiente_revision?'Tu vínculo requiere revisión administrativa.':(linkData.error||'No se pudo confirmar tu identidad.');if(btn)btn.disabled=false;return;}
+  if(!linkRes.ok){if(stateEl)stateEl.textContent=(linkData.error||'No se pudo confirmar tu identidad.');if(btn)btn.disabled=false;return;}
   const error = await saveUserProfile(user.id, { nombre, telefono });
 
   if (error) {

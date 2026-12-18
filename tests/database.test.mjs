@@ -44,6 +44,9 @@ before(async () => {
   for (const name of additions.sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
     await db.exec(await readFile(new URL(name, sqlRoot), 'utf8'));
   }
+  for (const name of files.filter((n) => n >= '2026-12-10').sort()) {
+    await db.exec(await readFile(new URL(name, sqlRoot), 'utf8'));
+  }
   await db.query(`insert into auth.users(id,email,email_confirmed_at) values
     ($1,'uno@example.test',now()),($2,'dos@example.test',now()),($3,'admin@example.test',now())`, [member, other, admin]);
   await db.query(`insert into public.perfiles(user_id,nombre,telefono,colegiado_numero,colegiado_activo,is_admin) values
@@ -205,4 +208,38 @@ test('la verificación conserva el vencimiento registrado de una constancia ante
   const [verified] = (await db.query('select vence::text as vence, estado from public.verificar_constancia_anual($1)', [token])).rows;
   assert.equal(verified.vence, '2024-04-05');
   assert.equal(verified.estado, 'Vencida');
+});
+
+test('el vínculo automático verifica una sola cuenta por número y CAEDUC puede corregirlo', async () => {
+  const auto = 'select public.creditos_vincular_automatico($1,$2,$3,true) as r';
+  const claimant = '77777777-7777-4777-8777-777777777777';
+  const owner = '88888888-8888-4888-8888-888888888888';
+  await as('authenticated', existing);
+  await assert.rejects(db.query(auto, [existing, '999995', 'Colegiado previo']), /permission denied/);
+  await as('service_role');
+  // An account from before the migration links its own number and can then issue.
+  assert.equal((await db.query(auto, [existing, '999995', 'Nombre del directorio'])).rows[0].r, 'vinculado');
+  assert.equal((await db.query(auto, [existing, '999995', 'Nombre del directorio'])).rows[0].r, 'ya_vinculado');
+  // A later account cannot take that number, nor change its own.
+  assert.equal((await db.query(auto, [newcomer, '999995', 'Cuenta posterior'])).rows[0].r, 'numero_en_uso');
+  assert.equal((await db.query(auto, [existing, '999996', 'Otro'])).rows[0].r, 'numero_distinto');
+  await as('postgres');
+  const prof = (await db.query('select nombre,identity_source,identity_number from public.perfiles where user_id=$1', [existing])).rows[0];
+  assert.deepEqual(prof, { nombre: 'Colegiado previo', identity_source: 'cpg_directorio', identity_number: '999995' });
+  await as('authenticated', existing);
+  const cert = (await db.query('select public.creditos_constancia_anual_emitir(2023) as c')).rows[0].c;
+  assert.equal(cert.colegiado_numero, '999995');
+  // A new account without a profile gets one; unconfirmed accounts are refused.
+  await as('postgres');
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'auto@example.test',now()),($2,'dueno@example.test',now())", [claimant, owner]);
+  await as('service_role');
+  assert.equal((await db.query(auto, [claimant, '999997', 'Nombre Directorio'])).rows[0].r, 'vinculado');
+  await as('postgres');
+  assert.equal((await db.query('select nombre from public.perfiles where user_id=$1', [claimant])).rows[0].nombre, 'Nombre Directorio');
+  // CAEDUC links the real owner and releases the automatic claim.
+  await as('authenticated', admin);
+  await db.query("select public.creditos_vincular_identidad('dueno@example.test','999997','Dueño Real',true,'Referencia sintética')");
+  await as('postgres');
+  const rows = (await db.query('select user_id,identity_number,identity_source from public.perfiles where user_id in ($1,$2) order by user_id', [claimant, owner])).rows;
+  assert.deepEqual(rows.map((r) => [r.identity_number, r.identity_source]), [[null, null], ['999997', 'caeduc_admin']]);
 });

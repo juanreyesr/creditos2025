@@ -76,6 +76,39 @@
     });
   }
 
+  // Links the account to its member number on the fly, using a fresh lookup in
+  // the CPG directory. No-op when the profile is already verified.
+  async function ensureMemberLink(sb, fetchImpl = (typeof fetch === 'function' ? fetch.bind(globalThis) : null)) {
+    const { data: sessionData } = await sb.auth.getSession();
+    const session = sessionData?.session;
+    if (!session?.user) throw new Error('Inicia sesión para emitir la constancia.');
+    const { data: profile, error } = await sb.from('perfiles')
+      .select('colegiado_numero, identity_verified_at, identity_number')
+      .eq('user_id', session.user.id).maybeSingle();
+    if (error) throw error;
+    const numero = String(profile?.colegiado_numero || '').trim();
+    if (profile?.identity_verified_at && profile.identity_number === numero) return false;
+    if (!/^\d+$/.test(numero)) throw new Error('Completa tu número de colegiado en tu perfil antes de emitir una constancia.');
+    if (!fetchImpl) throw new Error('No se pudo conectar con el servicio de verificación.');
+    const base = String((typeof window !== 'undefined' && (window.SB_URL || window.NEXT_PUBLIC_SUPABASE_URL)) || '').replace(/\/$/, '');
+    const endpoint = `${base}/functions/v1/consultar-colegiado`;
+    const lookup = await fetchImpl(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: numero })
+    });
+    const found = await lookup.json().catch(() => ({}));
+    if (!lookup.ok || found.error) throw new Error(found.error || 'No se pudo verificar tu número en el directorio del CPG.');
+    if (!found.link_proof) throw new Error('El directorio del CPG no respondió en este momento. Intenta de nuevo en unos minutos.');
+    const link = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ action: 'link', proof: found.link_proof })
+    });
+    const linked = await link.json().catch(() => ({}));
+    if (!link.ok) throw new Error(linked.error || 'No se pudo vincular tu número de colegiado.');
+    if (typeof loadUserProfile === 'function') await loadUserProfile(session.user.id);
+    return true;
+  }
+
   function addText(doc, text, x, y, options) {
     doc.text(String(text ?? ''), x, y, options || {});
   }
@@ -184,8 +217,10 @@
       const year = document.getElementById('certificateYear')?.value;
       const status = document.getElementById('certificateStatus');
       issueButton.disabled = true;
-      if (status) status.textContent = 'Emitiendo constancia…';
+      if (status) status.textContent = 'Verificando tu número de colegiado…';
       try {
+        await ensureMemberLink(getSupabaseClient());
+        if (status) status.textContent = 'Emitiendo constancia…';
         const cert = await createService(getSupabaseClient()).issue(year);
         await generatePdf(cert);
         await refresh();
@@ -207,5 +242,5 @@
     });
   }
 
-  return Object.freeze({ RPC, addCalendarMonths, isoDate, stateFor, createService, generatePdf, refresh, bindUI });
+  return Object.freeze({ RPC, addCalendarMonths, isoDate, stateFor, createService, ensureMemberLink, generatePdf, refresh, bindUI });
 });
