@@ -243,3 +243,18 @@ test('el vínculo automático verifica una sola cuenta por número y CAEDUC pued
   const rows = (await db.query('select user_id,identity_number,identity_source from public.perfiles where user_id in ($1,$2) order by user_id', [claimant, owner])).rows;
   assert.deepEqual(rows.map((r) => [r.identity_number, r.identity_source]), [[null, null], ['999997', 'caeduc_admin']]);
 });
+
+test('dos cuentas previas con el mismo número: la primera que verifica lo vincula', async () => {
+  const auto = 'select public.creditos_vincular_automatico($1,$2,$3,true) as r';
+  const a = '99999999-9999-4999-8999-999999999991';
+  const b = '99999999-9999-4999-8999-999999999992';
+  const c = '99999999-9999-4999-8999-999999999993';
+  await as('postgres');
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'a@example.test',now()),($2,'b@example.test',now()),($3,'c@example.test',now())", [a, b, c]);
+  await db.query("insert into public.perfiles(user_id,nombre,colegiado_numero) values($1,'Cuenta A','999990'),($2,'Cuenta B','999990')", [a, b]);
+  await db.query("insert into private.creditos_perfiles_previos(user_id,colegiado_numero) values($1,'999990'),($2,'999990')", [a, b]);
+  await as('service_role');
+  assert.equal((await db.query(auto, [c, '999990', 'Cuenta nueva'])).rows[0].r, 'numero_en_uso');
+  assert.equal((await db.query(auto, [b, '999990', 'Cuenta B'])).rows[0].r, 'vinculado');
+  assert.equal((await db.query(auto, [a, '999990', 'Cuenta A'])).rows[0].r, 'numero_en_uso');
+});
