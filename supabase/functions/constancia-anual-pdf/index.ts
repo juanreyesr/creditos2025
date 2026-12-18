@@ -127,8 +127,7 @@ Deno.serve(async (req) => {
     put(`Período certificado: 1 de enero al 31 de diciembre de ${text(cert.anio_academico)}.`, 54, 481 - rowOffset, 11);
     put(`Horas académicas: ${text(cert.horas)}`, 54, 438 - rowOffset, 12, bold, blue);
     put(`Créditos reconocidos: ${text(cert.creditos)}`, 54, 414 - rowOffset, 12, bold, blue);
-    put(`Emitida: ${fechaDMA(cert.emitida)}`, 54, 371, 10);
-    put(`Vence: ${fechaDMA(cert.vence)}`, 54, 350, 10);
+    put(`Fecha de emisión: ${fechaDMA(cert.emitida)}`, 54, 371, 10);
     const verificationUrl = `${publicBase}/verificar.html?id=${encodeURIComponent(certificateId)}`;
     const qrPng = await QRCode.toBuffer(verificationUrl, { type: 'png', width: 240, margin: 1 });
     const qr = await pdf.embedPng(qrPng);
