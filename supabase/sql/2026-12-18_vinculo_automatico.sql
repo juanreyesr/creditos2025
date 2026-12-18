@@ -31,12 +31,15 @@ begin
      and trim(v_profile.colegiado_numero) <> v_numero then
     return 'numero_distinto';
   end if;
-  -- The first verified account keeps the number; accounts from before the
-  -- migration keep continuity over their own number.
+  -- The first verified account keeps the number. Accounts from before the
+  -- migration keep priority over new ones, but several old accounts can share a
+  -- number (duplicates, typos), so any of them may link it while it is free.
   if exists (select 1 from public.perfiles p where p.identity_number = v_numero
                and p.identity_verified_at is not null and p.user_id <> p_user)
-     or exists (select 1 from private.creditos_perfiles_previos pp
-               where pp.colegiado_numero = v_numero and pp.user_id <> p_user) then
+     or (exists (select 1 from private.creditos_perfiles_previos pp
+                  where pp.colegiado_numero = v_numero and pp.user_id <> p_user)
+         and not exists (select 1 from private.creditos_perfiles_previos pp
+                  where pp.colegiado_numero = v_numero and pp.user_id = p_user)) then
     return 'numero_en_uso';
   end if;
 
